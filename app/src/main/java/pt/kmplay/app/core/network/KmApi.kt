@@ -19,6 +19,9 @@ interface KmApi {
     @POST("api/nuvio/streams")
     suspend fun streams(@Body request: StreamRequest): StreamGroupsResponse
 
+    @POST("api/nuvio/validate-addon")
+    suspend fun validateAddon(@Body request: Map<String, String>): AddonValidationResponse
+
     @GET("api/nuvio/subtitles")
     suspend fun subtitles(@Query("type") type: String, @Query("id") id: String): SubtitleResponse
 
