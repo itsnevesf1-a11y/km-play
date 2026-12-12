@@ -32,6 +32,7 @@ import pt.kmplay.app.core.model.MediaDetail
 import pt.kmplay.app.core.model.MediaItem
 import pt.kmplay.app.core.model.MusicTrack
 import pt.kmplay.app.core.model.MediaStream
+import pt.kmplay.app.core.model.AddonConfig
 import pt.kmplay.app.core.model.SubtitleTrack
 import pt.kmplay.app.core.network.KmApiFactory
 import pt.kmplay.app.core.settings.KmServerSettings
@@ -46,10 +47,12 @@ fun KmPlayApp() {
     val context = LocalContext.current
     val settings = remember(context) { KmServerSettings(context) }
     val serverUrl by settings.serverBaseUrl.collectAsState(initial = "")
+    val customAddons by settings.customAddons.collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
     var selected by remember { mutableStateOf(KmSection.HOME) }
     var liveTab by remember { mutableStateOf("Televisão") }
     var serverDraft by remember(serverUrl) { mutableStateOf(serverUrl.removeSuffix("/")) }
+    var addonDraft by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("Configura o servidor para carregar conteúdos reais.") }
     var busy by remember { mutableStateOf(false) }
     var movies by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
@@ -152,7 +155,7 @@ fun KmPlayApp() {
                 MediaDetailScreen(detail!!, onBack = { detail = null }, onPlay = { media ->
                     scope.launch {
                         try {
-                            val groups = repository?.streams(media)?.groups.orEmpty()
+                            val groups = repository?.streams(media, customAddons)?.groups.orEmpty()
                             streamChoices = groups.flatMap { it.streams }
                             subtitleChoices = repository?.subtitles(media)?.subtitles.orEmpty()
                             sourceTitle = media.name
@@ -162,7 +165,7 @@ fun KmPlayApp() {
                 }, onEpisodePlay = { episode ->
                     scope.launch {
                         try {
-                            val groups = repository?.streams(episode)?.groups.orEmpty()
+                            val groups = repository?.streams(episode, customAddons)?.groups.orEmpty()
                             streamChoices = groups.flatMap { it.streams }
                             subtitleChoices = repository?.subtitles(episode)?.subtitles.orEmpty()
                             sourceTitle = episode.name
@@ -216,15 +219,35 @@ fun KmPlayApp() {
                         }
                     }
                 )
-                KmSection.SETTINGS -> SettingsScreen(serverDraft, { serverDraft = it }, status, {
-                    scope.launch {
-                        try {
-                            settings.saveServerBaseUrl(serverDraft)
-                            status = "Endereço guardado. A carregar o catálogo…"
-                            selected = KmSection.HOME
-                        } catch (e: Exception) { status = e.message ?: "Endereço inválido" }
+                KmSection.SETTINGS -> SettingsScreen(
+                    serverDraft, { serverDraft = it }, status,
+                    save = {
+                        scope.launch {
+                            try {
+                                settings.saveServerBaseUrl(serverDraft)
+                                status = "Endereço guardado."
+                                selected = KmSection.HOME
+                            } catch (e: Exception) { status = e.message ?: "Endereço inválido" }
+                        }
+                    },
+                    addons = customAddons,
+                    addonUrl = addonDraft,
+                    onAddonUrl = { addonDraft = it },
+                    onAddAddon = {
+                        scope.launch {
+                            try {
+                                val addon = repository?.validateAddon(addonDraft)
+                                    ?: throw IllegalStateException("Configura primeiro o servidor HTTPS.")
+                                settings.saveCustomAddons(customAddons + addon)
+                                addonDraft = ""
+                                status = "Addon ${addon.name} validado e guardado."
+                            } catch (e: Exception) { status = "Não foi possível adicionar o addon: " + (e.message ?: "erro") }
+                        }
+                    },
+                    onRemoveAddon = { addon ->
+                        scope.launch { settings.saveCustomAddons(customAddons.filterNot { it.id == addon.id }) }
                     }
-                })
+                )
             }
         }
     }
@@ -266,12 +289,30 @@ private fun HomeScreen(status: String, configured: Boolean, explore: () -> Unit)
 }
 
 @Composable
-private fun SettingsScreen(url: String, onUrl: (String) -> Unit, status: String, save: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+private fun SettingsScreen(
+    url: String, onUrl: (String) -> Unit, status: String, save: () -> Unit,
+    addons: List<AddonConfig>, addonUrl: String, onAddonUrl: (String) -> Unit,
+    onAddAddon: () -> Unit, onRemoveAddon: (AddonConfig) -> Unit
+) {
+    Column(Modifier.fillMaxWidth().padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Ligação ao KM Play", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-        Text("Introduz o endereço público do servidor que disponibiliza a API. Não uses localhost num dispositivo Android.", color = Color(0xFFB8B8C8))
+        Text("Introduz o endereço HTTPS público do servidor. Não uses localhost num dispositivo Android.", color = Color(0xFFB8B8C8))
         OutlinedTextField(value = url, onValueChange = onUrl, modifier = Modifier.fillMaxWidth(), label = { Text("https://teu-servidor") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
         Button(onClick = save) { Text("Guardar endereço") }
+        Divider(color = Color(0xFF343548))
+        Text("Addons Stremio", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+        Text("Adiciona um addon através do endereço do seu manifest.json. As fontes integradas KM Play continuam ativas.", color = Color(0xFFB8B8C8), fontSize = 13.sp)
+        OutlinedTextField(value = addonUrl, onValueChange = onAddonUrl, modifier = Modifier.fillMaxWidth(), label = { Text("https://addon/manifest.json") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+        Button(onClick = onAddAddon, enabled = addonUrl.isNotBlank() && url.isNotBlank()) { Text("Validar e adicionar addon") }
+        addons.forEach { addon ->
+            Row(Modifier.fillMaxWidth().background(Color(0xFF191B2A), RoundedCornerShape(10.dp)).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(addon.name, color = Color.White, fontWeight = FontWeight.Bold)
+                    Text(addon.endpoint, color = Color(0xFF9B9BAD), fontSize = 11.sp)
+                }
+                Text("Remover", color = Color(0xFFE17A8B), modifier = Modifier.clickable { onRemoveAddon(addon) }.padding(8.dp))
+            }
+        }
         Text(status, color = Color(0xFFB8B8C8))
     }
 }
