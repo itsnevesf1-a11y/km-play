@@ -23,18 +23,21 @@ A aplicação Android está a ser migrada para **Kotlin + Jetpack Compose**, sem
 - Catálogos de filmes e séries, detalhe de conteúdo e pesquisa musical ligados ao repositório Retrofit.
 - Configuração persistente do endereço base do servidor, exigindo HTTPS.
 - Componente de reprodução Media3 com suporte a legendas WebVTT.
-- Seleção de canais de TV e rádio ligada ao leitor Media3 quando a API devolve um URL HTTPS.
-- Seleção de faixas musicais ligada ao endpoint de resolução de áudio; quando o servidor não devolve um URL direto, a interface comunica que o fallback ainda não está integrado.
+- Ecrã de seleção de fontes para filmes e episódios, com ordenação de fontes diretas e preferência 1080p/720p.
+- Consulta de legendas do endpoint OpenSubtitles, com seleção e pré-seleção de Português (PT) ou Português (BR).
+- Temporadas e episódios apresentados individualmente e ligados à pesquisa de fontes.
+- Seleção de canais de TV e rádio ligada ao Media3, incluindo resolução dos caminhos relativos de proxy para o domínio HTTPS configurado.
+- Seleção de faixas musicais ligada ao endpoint de resolução e encaminhamento do URL de proxy relativo para o Media3.
+- Navegação Android Back para fechar leitor, seletor de fontes e detalhe.
 
 ## Trabalho ainda necessário — não considerar concluído
 
-- Seleção de fontes para filmes e episódios, incluindo addons Stremio/Torrentio.
-- Temporadas/episódios e reprodução efetiva de filmes/séries.
-- Pesquisa e seleção de legendas OpenSubtitles, com preferência PT-PT.
-- Fallback de reprodução YouTube Music quando não existe URL de áudio direto, letras sincronizadas e controlos de música completos.
+- Fallback de reprodução YouTube Music quando não existe URL de áudio direto, letras sincronizadas e controlos completos de música.
+- Gestão de addons Stremio personalizados na interface nativa; o backend já expõe validação de manifest e tem Torrentio entre as fontes predefinidas.
 - Layout final de TV e tablet, foco D-pad em todos os controlos e validação de orientação.
 - Testes de compilação, testes em Android TV/tablet e validação do backend HTTPS público.
+- Verificação de compatibilidade de cada fonte (incluindo torrents, HLS e DASH) no dispositivo real.
 
 ## Estado de validação
 
-**Ainda não foi executada qualquer compilação ou gerada APK.** Esta branch está em desenvolvimento. A configuração da API requer o endereço HTTPS público do servidor KM Play. A branch `main` não deve ser alterada durante este trabalho.
+**Ainda não foi executada qualquer compilação ou gerada APK.** As alterações foram registadas na branch de desenvolvimento, mas ainda não foram validadas por Gradle nem em dispositivos. A configuração da API requer o endereço HTTPS público do servidor KM Play. A branch `main` não deve ser alterada durante este trabalho.
