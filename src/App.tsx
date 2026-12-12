@@ -226,7 +226,18 @@ export default function App() {
       const data = await resp.json();
       if (!resp.ok) throw new Error(data.error || 'Erro ao carregar TV & Rádio.');
       setTvChannels((data.tv || []).filter((c: LiveChannel) => c.mode === 'tv'));
-      setRadioStations((data.radio || []).filter((c: LiveChannel) => c.mode === 'radio'));
+      const radioOrder = ['comercial', 'mega hits', 'm80', 'antena 1', 'smooth fm', 'observador'];
+      const orderedRadio = (data.radio || [])
+        .filter((c: LiveChannel) => c.mode === 'radio')
+        .map((channel: LiveChannel) => ({ channel, key: channel.name.normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase() }))
+        .filter(({ key }: { key: string }) => radioOrder.some((name) => key.includes(name)))
+        .sort((a: { channel: LiveChannel; key: string }, b: { channel: LiveChannel; key: string }) => {
+          const ai = radioOrder.findIndex((name) => a.key.includes(name));
+          const bi = radioOrder.findIndex((name) => b.key.includes(name));
+          return ai - bi;
+        })
+        .map(({ channel }: { channel: LiveChannel }) => channel);
+      setRadioStations(orderedRadio);
     } catch (err) {
       setLiveError((err as Error).message || 'Falha ao obter lista M3UPT.');
     } finally {
@@ -472,18 +483,13 @@ export default function App() {
     () => activeTvChannels.filter((c) => favoriteChannelIds.includes(c.id)),
     [activeTvChannels, favoriteChannelIds]
   );
-  const favRadioStations = useMemo(
-    () => activeRadioStations.filter((c) => favoriteChannelIds.includes(c.id)),
-    [activeRadioStations, favoriteChannelIds]
-  );
   const totalFavoritesCount =
     favMovies.length +
     favSeries.length +
     likedTracks.length +
     likedAlbums.length +
     likedPlaylists.length +
-    favTvChannels.length +
-    favRadioStations.length;
+    favTvChannels.length;
 
   return (
     <div
@@ -534,7 +540,7 @@ export default function App() {
                   Favoritos por Categoria
                 </h1>
                 <p className="text-sm text-zinc-400 mt-1">
-                  Filmes, séries, música, álbuns, playlists, TV e rádio separados por secção
+                  Filmes, séries, música, álbuns, playlists e canais de TV
                 </p>
               </div>
               <button
@@ -556,7 +562,6 @@ export default function App() {
                 { id: 'albums' as const, label: `Álbuns (${likedAlbums.length})` },
                 { id: 'playlists' as const, label: `Playlists (${likedPlaylists.length})` },
                 { id: 'tv' as const, label: `Canais TV (${favTvChannels.length})` },
-                { id: 'radio' as const, label: `Rádios (${favRadioStations.length})` },
               ].map((chip) => (
                 <button
                   key={chip.id}
@@ -575,7 +580,7 @@ export default function App() {
 
             {totalFavoritesCount === 0 ? (
               <div className="p-12 rounded-2xl bg-[#141013]/90 border border-white/[0.09] text-center text-sm text-zinc-400">
-                Ainda não guardaste favoritos. Podes favoritar filmes, séries, músicas, álbuns, playlists, canais de TV ou rádios.
+                Ainda não guardaste favoritos. Podes guardar filmes, séries, músicas, álbuns, playlists e canais de TV.
               </div>
             ) : (
               <div className="space-y-9">
@@ -884,54 +889,6 @@ export default function App() {
                   </section>
                 )}
 
-                {/* 7. Radio Stations Only */}
-                {(favFilter === 'all' || favFilter === 'radio') && favRadioStations.length > 0 && (
-                  <section className="space-y-3.5">
-                    <h2 className="font-display text-xl font-bold text-white flex items-center gap-2">
-                      <Radio className="w-5 h-5 text-[#FF3B30]" />
-                      <span>Estações de Rádio ({favRadioStations.length})</span>
-                    </h2>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3.5">
-                      {favRadioStations.map((ch) => (
-                        <div
-                          key={ch.id}
-                          className="p-3.5 rounded-2xl bg-[#141013]/90 border border-white/[0.09] flex items-center justify-between gap-3"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => handleOpenLiveChannel(ch)}
-                            className="tv-focusable touch-pressable flex-1 min-w-0 flex items-center gap-3 text-left rounded-xl p-1"
-                          >
-                            <div className="w-11 h-11 rounded-lg bg-zinc-900 border border-white/10 p-1 flex items-center justify-center shrink-0">
-                              {ch.logoUrl ? (
-                                <img
-                                  src={ch.logoUrl}
-                                  alt={ch.name}
-                                  referrerPolicy="no-referrer"
-                                  className="w-full h-full object-contain"
-                                />
-                              ) : (
-                                <Radio className="w-5 h-5 text-zinc-500" />
-                              )}
-                            </div>
-                            <div className="min-w-0">
-                              <p className="text-sm font-semibold text-white truncate">{ch.name}</p>
-                              <p className="text-xs text-zinc-400">Rádio em Direto</p>
-                            </div>
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={`Remover rádio ${ch.name}`}
-                            onClick={() => handleToggleChannelFavorite(ch.id)}
-                            className="tv-focusable min-h-[38px] min-w-[38px] rounded-lg text-[#FF3B30] flex items-center justify-center shrink-0"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-                )}
               </div>
             )}
           </div>
@@ -1479,34 +1436,40 @@ export default function App() {
               </div>
             )}
           </div>
-        ) : activeTab === 'tv' ? (
-          <LiveTvRadioPlayer
-            mode="tv"
-            channels={activeTvChannels}
-            initialChannelId={selectedLiveChannelId}
-            loading={loadingLive}
-            error={liveError}
-            onRefresh={() => loadLiveChannels(true)}
-            onRemoveBrokenChannel={handleRemoveBrokenChannel}
-            favoriteIds={favoriteChannelIds}
-            onToggleFavorite={handleToggleChannelFavorite}
-            inputMode={inputMode}
-            onAudioFocusClaim={claimVideoAudioFocus}
-          />
-        ) : activeTab === 'radio' ? (
-          <LiveTvRadioPlayer
-            mode="radio"
-            channels={activeRadioStations}
-            initialChannelId={selectedLiveChannelId}
-            loading={loadingLive}
-            error={liveError}
-            onRefresh={() => loadLiveChannels(true)}
-            onRemoveBrokenChannel={handleRemoveBrokenChannel}
-            favoriteIds={favoriteChannelIds}
-            onToggleFavorite={handleToggleChannelFavorite}
-            inputMode={inputMode}
-            onAudioFocusClaim={claimVideoAudioFocus}
-          />
+        ) : activeTab === 'tv' || activeTab === 'radio' ? (
+          <div className="space-y-4">
+            <div data-tv-row="true" className="max-w-[1600px] mx-auto px-5 md:px-10 pt-5 flex items-center gap-2">
+              <button
+                type="button"
+                data-tv-active={activeTab === 'tv' ? 'true' : undefined}
+                onClick={() => setActiveTab('tv')}
+                className={`tv-focusable touch-pressable min-h-[44px] px-5 rounded-xl text-sm font-bold ${activeTab === 'tv' ? 'bg-white text-black' : 'bg-white/[0.08] border border-white/[0.1] text-zinc-200'}`}
+              >
+                <Tv className="w-4 h-4 inline mr-2" />Televisão
+              </button>
+              <button
+                type="button"
+                data-tv-active={activeTab === 'radio' ? 'true' : undefined}
+                onClick={() => setActiveTab('radio')}
+                className={`tv-focusable touch-pressable min-h-[44px] px-5 rounded-xl text-sm font-bold ${activeTab === 'radio' ? 'bg-white text-black' : 'bg-white/[0.08] border border-white/[0.1] text-zinc-200'}`}
+              >
+                <Radio className="w-4 h-4 inline mr-2" />Rádio
+              </button>
+            </div>
+            <LiveTvRadioPlayer
+              mode={activeTab === 'radio' ? 'radio' : 'tv'}
+              channels={activeTab === 'radio' ? activeRadioStations : activeTvChannels}
+              initialChannelId={selectedLiveChannelId}
+              loading={loadingLive}
+              error={liveError}
+              onRefresh={() => loadLiveChannels(true)}
+              onRemoveBrokenChannel={handleRemoveBrokenChannel}
+              favoriteIds={favoriteChannelIds}
+              onToggleFavorite={handleToggleChannelFavorite}
+              inputMode={inputMode}
+              onAudioFocusClaim={claimVideoAudioFocus}
+            />
+          </div>
         ) : activeTab === 'extensions' ? (
           <ExtensionsView
             addons={addons}
