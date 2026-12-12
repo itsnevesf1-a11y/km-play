@@ -349,7 +349,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
                 title: detail?.name || item.name,
                 subtitle: epSubtitle || undefined,
                 mode: 'video',
-                url: data.playbackUrl,
+                url: apiUrl(data.playbackUrl),
                 externalUrl: data.directUrl,
                 subtitles: activeSubs,
                 fallbackQueue,
