@@ -150,3 +150,5 @@ data class LiveChannel(
     val group: String = "",
     val priority: Int = 0
 )
+
+data class AddonValidationResponse(val addon: AddonConfig? = null)
