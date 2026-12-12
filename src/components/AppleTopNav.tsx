@@ -29,7 +29,7 @@ const NAV_ITEMS: Array<{
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'home', label: 'Início', icon: Home },
+  { id: 'home', label: 'Destaques', icon: Home },
   { id: 'movies', label: 'Filmes', icon: Film },
   { id: 'series', label: 'Séries', icon: Clapperboard },
   { id: 'tv', label: 'TV & Rádio', icon: Tv },
