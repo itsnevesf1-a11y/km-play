@@ -18,8 +18,8 @@ class KmServerSettings(private val context: Context) {
 
     suspend fun saveServerBaseUrl(value: String) {
         val normalized = value.trim().trimEnd('/')
-        require(normalized.isEmpty() || normalized.startsWith("https://") || normalized.startsWith("http://")) {
-            "O endereço do servidor deve começar por http:// ou https://."
+        require(normalized.isEmpty() || normalized.startsWith("https://", ignoreCase = true)) {
+            "Por segurança, o servidor tem de usar HTTPS."
         }
         context.kmSettings.edit { preferences ->
             if (normalized.isEmpty()) preferences.remove(baseUrlKey)
