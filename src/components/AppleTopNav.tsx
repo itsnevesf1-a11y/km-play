@@ -4,7 +4,6 @@ import {
   Film,
   Clapperboard,
   Tv,
-  Radio,
   Music2,
   Puzzle,
   Search,
@@ -34,7 +33,6 @@ const NAV_ITEMS: Array<{
   { id: 'movies', label: 'Filmes', icon: Film },
   { id: 'series', label: 'Séries', icon: Clapperboard },
   { id: 'tv', label: 'TV', icon: Tv },
-  { id: 'radio', label: 'Rádio', icon: Radio },
   { id: 'music', label: 'Música', icon: Music2 },
   { id: 'extensions', label: 'Extensões', icon: Puzzle },
 ];
@@ -77,7 +75,7 @@ export const AppleTopNav: React.FC<AppleTopNavProps> = ({
         >
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
-            const isActive = activeTab === item.id && !showMyListOnly;
+            const isActive = (item.id === 'tv' ? activeTab === 'tv' || activeTab === 'radio' : activeTab === item.id) && !showMyListOnly;
             return (
               <button
                 key={item.id}
