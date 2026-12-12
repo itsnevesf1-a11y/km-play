@@ -32,7 +32,7 @@ const NAV_ITEMS: Array<{
   { id: 'home', label: 'Início', icon: Home },
   { id: 'movies', label: 'Filmes', icon: Film },
   { id: 'series', label: 'Séries', icon: Clapperboard },
-  { id: 'tv', label: 'TV', icon: Tv },
+  { id: 'tv', label: 'TV & Rádio', icon: Tv },
   { id: 'music', label: 'Música', icon: Music2 },
   { id: 'extensions', label: 'Extensões', icon: Puzzle },
 ];
