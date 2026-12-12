@@ -1,104 +1,151 @@
 package pt.kmplay.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.activity.compose.BackHandler
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import kotlinx.coroutines.launch
+import pt.kmplay.app.core.data.KmRepository
+import pt.kmplay.app.core.model.LiveChannel
+import pt.kmplay.app.core.model.MediaDetail
+import pt.kmplay.app.core.model.MediaItem
+import pt.kmplay.app.core.model.MusicTrack
+import pt.kmplay.app.core.network.KmApiFactory
+import pt.kmplay.app.core.settings.KmServerSettings
 
 private enum class KmSection(val title: String) {
-    HOME("Destaques"),
-    MOVIES("Filmes"),
-    SERIES("Séries"),
-    LIVE("TV & Rádio"),
-    MUSIC("Música")
+    HOME("Início"), MOVIES("Filmes"), SERIES("Séries"), LIVE("TV & Rádio"),
+    MUSIC("Música"), SETTINGS("Definições")
 }
-
-private data class Shelf(val title: String, val items: List<String>)
 
 @Composable
 fun KmPlayApp() {
+    val context = LocalContext.current
+    val settings = remember(context) { KmServerSettings(context) }
+    val serverUrl by settings.serverBaseUrl.collectAsState(initial = "")
+    val scope = rememberCoroutineScope()
     var selected by remember { mutableStateOf(KmSection.HOME) }
     var liveTab by remember { mutableStateOf("Televisão") }
+    var serverDraft by remember(serverUrl) { mutableStateOf(serverUrl.removeSuffix("/")) }
+    var status by remember { mutableStateOf("Configura o servidor para carregar conteúdos reais.") }
+    var busy by remember { mutableStateOf(false) }
+    var movies by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var series by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var channels by remember { mutableStateOf<List<LiveChannel>>(emptyList()) }
+    var radios by remember { mutableStateOf<List<LiveChannel>>(emptyList()) }
+    var tracks by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
+    var detail by remember { mutableStateOf<MediaDetail?>(null) }
+    var search by remember { mutableStateOf("") }
 
-    BackHandler(enabled = selected != KmSection.HOME || liveTab != "Televisão") {
-        if (selected == KmSection.LIVE && liveTab == "Rádio") {
-            liveTab = "Televisão"
-        } else {
-            selected = KmSection.HOME
+    val repository = remember(serverUrl) {
+        serverUrl.takeIf { it.isNotBlank() }?.let {
+            runCatching { KmRepository(KmApiFactory.create(it)) }.getOrNull()
         }
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color(0xFF0B1022), Color(0xFF070812), Color(0xFF070812))
-                    )
-                )
-                .padding(horizontal = 38.dp, vertical = 22.dp)
-        ) {
-            TopNavigation(selected = selected, onSelect = { selected = it })
-            Spacer(Modifier.height(22.dp))
-
+    LaunchedEffect(repository, selected) {
+        if (repository == null || selected == KmSection.SETTINGS) return@LaunchedEffect
+        busy = true
+        status = "A carregar conteúdos…"
+        try {
             when (selected) {
-                KmSection.HOME -> HomeScreen()
-                KmSection.MOVIES -> CatalogScreen("Filmes", listOf(
-                    Shelf("Em destaque", listOf("Estreias", "Mais vistos", "Ação", "Drama", "Comédia", "Suspense")),
-                    Shelf("Explorar por género", listOf("Ação", "Aventura", "Animação", "Documentário", "Ficção científica"))
-                ))
-                KmSection.SERIES -> CatalogScreen("Séries", listOf(
-                    Shelf("Em destaque", listOf("Novidades", "Mais populares", "Drama", "Crime", "Comédia")),
-                    Shelf("Explorar por género", listOf("Drama", "Crime", "Mistério", "Fantasia", "Documentário"))
-                ))
-                KmSection.LIVE -> LiveScreen(liveTab = liveTab, onTabChange = { liveTab = it })
-                KmSection.MUSIC -> CatalogScreen("Música", listOf(
-                    Shelf("As tuas playlists", listOf("Favoritas", "Descobrir", "Pop", "Rock", "Dance")),
-                    Shelf("Álbuns", listOf("Lançamentos", "Mais ouvidos", "Essenciais")),
-                    Shelf("Artistas", listOf("Em destaque", "Descobrir artistas"))
-                ))
+                KmSection.MOVIES -> {
+                    movies = repository.movies().metas
+                    status = "${movies.size} filmes carregados"
+                }
+                KmSection.SERIES -> {
+                    series = repository.series().metas
+                    status = "${series.size} séries carregadas"
+                }
+                KmSection.LIVE -> {
+                    val live = repository.tvRadio()
+                    channels = live.tv
+                    radios = live.radio
+                    status = "${channels.size} canais · ${radios.size} rádios"
+                }
+                KmSection.MUSIC -> {
+                    val discovery = repository.music()
+                    tracks = discovery.topTracks
+                    status = "${tracks.size} músicas disponíveis"
+                }
+                else -> Unit
+            }
+        } catch (error: Exception) {
+            status = "Não foi possível carregar: ${error.message ?: "erro de ligação"}"
+        } finally {
+            busy = false
+        }
+    }
+
+    BackHandler(enabled = detail != null || selected != KmSection.HOME || liveTab != "Televisão") {
+        when {
+            detail != null -> detail = null
+            selected == KmSection.LIVE && liveTab == "Rádio" -> liveTab = "Televisão"
+            else -> selected = KmSection.HOME
+        }
+    }
+
+    Surface(Modifier.fillMaxSize(), color = Color(0xFF080910)) {
+        Column(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(listOf(Color(0xFF151629), Color(0xFF080910)))
+            ).padding(horizontal = 34.dp, vertical = 20.dp)
+        ) {
+            TopNavigation(selected) { selected = it; detail = null }
+            Spacer(Modifier.height(20.dp))
+            if (detail != null) {
+                MediaDetailScreen(detail!!, onBack = { detail = null })
+            } else when (selected) {
+                KmSection.HOME -> HomeScreen(status, serverUrl.isNotBlank()) { selected = KmSection.MOVIES }
+                KmSection.MOVIES -> CatalogScreen("Filmes", movies, busy, status) { item ->
+                    scope.launch {
+                        try { detail = repository?.details(item)?.meta }
+                        catch (e: Exception) { status = "Erro nos detalhes: ${e.message}" }
+                    }
+                }
+                KmSection.SERIES -> CatalogScreen("Séries", series, busy, status) { item ->
+                    scope.launch {
+                        try { detail = repository?.details(item)?.meta }
+                        catch (e: Exception) { status = "Erro nos detalhes: ${e.message}" }
+                    }
+                }
+                KmSection.LIVE -> LiveScreen(liveTab, { liveTab = it }, if (liveTab == "Televisão") channels else radios, busy, status)
+                KmSection.MUSIC -> MusicScreen(tracks, busy, status, search, { search = it }) {
+                    scope.launch {
+                        try { tracks = repository?.searchMusic(search)?.tracks.orEmpty(); status = "${tracks.size} resultados" }
+                        catch (e: Exception) { status = "Pesquisa falhou: ${e.message}" }
+                    }
+                }
+                KmSection.SETTINGS -> SettingsScreen(serverDraft, { serverDraft = it }, status, {
+                    scope.launch {
+                        try {
+                            settings.saveServerBaseUrl(serverDraft)
+                            status = "Endereço guardado. A carregar o catálogo…"
+                            selected = KmSection.HOME
+                        } catch (e: Exception) { status = e.message ?: "Endereço inválido" }
+                    }
+                })
             }
         }
     }
@@ -106,205 +153,139 @@ fun KmPlayApp() {
 
 @Composable
 private fun TopNavigation(selected: KmSection, onSelect: (KmSection) -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(50))
-                .background(Color.Black)
-                .border(1.dp, Color.White.copy(alpha = 0.3f), RoundedCornerShape(50)),
-            contentAlignment = Alignment.Center
-        ) {
-            Text("KM", fontWeight = FontWeight.Black, fontSize = 17.sp, color = Color.White)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+        Box(Modifier.size(44.dp).clip(RoundedCornerShape(50)).background(Color.Black).border(1.dp, Color.White.copy(.35f), RoundedCornerShape(50)), contentAlignment = Alignment.Center) {
+            Text("KM", color = Color.White, fontWeight = FontWeight.Black)
         }
-        Spacer(Modifier.width(10.dp))
         KmSection.entries.forEach { section ->
-            FocusNavItem(
-                title = section.title,
-                selected = section == selected,
-                onClick = { onSelect(section) },
-                requestInitialFocus = section == KmSection.HOME
-            )
+            FocusNavItem(section.title, selected == section, { onSelect(section) })
         }
-        Spacer(Modifier.weight(1f))
-        Text("⌕", color = Color.White.copy(alpha = 0.8f), fontSize = 30.sp)
     }
 }
 
 @Composable
-private fun FocusNavItem(
-    title: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    requestInitialFocus: Boolean = false
-) {
+private fun FocusNavItem(title: String, selected: Boolean, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val focusRequester = remember { FocusRequester() }
-    LaunchedEffect(requestInitialFocus) {
-        if (requestInitialFocus) focusRequester.requestFocus()
-    }
-    val background by animateColorAsState(
-        when {
-            focused -> Color(0xFF8A7BFF)
-            selected -> Color(0xFF282345)
-            else -> Color.Transparent
-        },
-        label = "navigation-focus"
-    )
+    val bg by animateColorAsState(if (focused) Color(0xFF9B243B) else if (selected) Color(0xFF38202A) else Color.Transparent, label = "nav")
     Box(
-        modifier = Modifier
-            .then(if (requestInitialFocus) Modifier.focusRequester(focusRequester) else Modifier)
-            .clip(RoundedCornerShape(30.dp))
-            .background(background)
-            .border(
-                width = if (focused) 2.dp else 1.dp,
-                color = if (focused) Color.White else Color.Transparent,
-                shape = RoundedCornerShape(30.dp)
-            )
-            .onFocusChanged { focused = it.isFocused }
-            .focusable()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 11.dp)
-    ) {
-        Text(
-            title,
-            color = if (focused || selected) Color.White else Color(0xFFB8B8C9),
-            fontSize = 15.sp,
-            fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium
-        )
+        Modifier.clip(RoundedCornerShape(24.dp)).background(bg)
+            .border(if (focused) 2.dp else 1.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(24.dp))
+            .onFocusChanged { focused = it.isFocused }.focusable().clickable(onClick = onClick)
+            .padding(horizontal = 13.dp, vertical = 10.dp)
+    ) { Text(title, color = Color.White, fontSize = 14.sp, fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium) }
+}
+
+@Composable
+private fun HomeScreen(status: String, configured: Boolean, explore: () -> Unit) {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        Text("KM PLAY", color = Color(0xFFE35A70), fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
+        Text("O entretenimento
+à tua maneira.", color = Color.White, fontSize = 38.sp, lineHeight = 43.sp, fontWeight = FontWeight.ExtraBold)
+        Text(if (configured) status else "Primeiro, abre Definições e indica o endereço do servidor KM Play.", color = Color(0xFFB8B8C8), fontSize = 16.sp)
+        FocusAction("Explorar filmes") { explore() }
+        Text("Filmes · Séries · Televisão · Rádio · Música", color = Color(0xFF8F90A4))
     }
 }
 
 @Composable
-private fun HomeScreen() {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(22.dp),
-        contentPadding = PaddingValues(bottom = 36.dp)
-    ) {
-        item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(300.dp)
-                    .clip(RoundedCornerShape(26.dp))
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(Color(0xFF25284B), Color(0xFF19152E), Color(0xFF101321))
-                        )
-                    )
-                    .padding(32.dp),
-                contentAlignment = Alignment.BottomStart
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("KM PLAY ORIGINAL", color = Color(0xFFB7AEFF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Text("O teu próximo mundo\ncomeça aqui.", color = Color.White, fontSize = 36.sp, lineHeight = 42.sp, fontWeight = FontWeight.ExtraBold)
-                    Text("Filmes  •  Séries  •  Televisão  •  Música", color = Color(0xFFD4D2E5), fontSize = 15.sp)
-                    FocusAction("Explorar agora") { }
+private fun SettingsScreen(url: String, onUrl: (String) -> Unit, status: String, save: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text("Ligação ao KM Play", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+        Text("Introduz o endereço público do servidor que disponibiliza a API. Não uses localhost num dispositivo Android.", color = Color(0xFFB8B8C8))
+        OutlinedTextField(value = url, onValueChange = onUrl, modifier = Modifier.fillMaxWidth(), label = { Text("https://teu-servidor") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+        Button(onClick = save) { Text("Guardar endereço") }
+        Text(status, color = Color(0xFFB8B8C8))
+    }
+}
+
+@Composable
+private fun CatalogScreen(title: String, entries: List<MediaItem>, busy: Boolean, status: String, onOpen: (MediaItem) -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        Text(title, color = Color.White, fontSize = 31.sp, fontWeight = FontWeight.ExtraBold)
+        Text(if (busy) "A carregar…" else status, color = Color(0xFF9B9BAD), fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp))
+        if (entries.isEmpty() && !busy) Text("Sem conteúdos. Confirma o servidor e tenta novamente.", color = Color.White.copy(.75f))
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(entries, key = { it.id }) { item ->
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF191B2A))
+                        .clickable { onOpen(item) }.padding(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AsyncImage(model = item.poster, contentDescription = item.name, modifier = Modifier.size(width = 82.dp, height = 116.dp).clip(RoundedCornerShape(9.dp)))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(item.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                        Text(listOfNotNull(item.releaseInfo, item.imdbRating?.let { "IMDb $it" }).joinToString(" · "), color = Color(0xFFB6B6C5), fontSize = 13.sp)
+                        Text(item.description.orEmpty(), color = Color(0xFF999AAA), maxLines = 3, fontSize = 12.sp)
+                    }
+                    Text("›", color = Color.White, fontSize = 28.sp)
                 }
             }
         }
-        item { ShelfRow("Filmes em destaque", listOf("Estreias", "Mais populares", "Ação", "Drama", "Comédia", "Suspense")) }
-        item { ShelfRow("Séries para descobrir", listOf("Novidades", "Mais vistas", "Crime", "Mistério", "Fantasia")) }
-        item { ShelfRow("Televisão e rádio", listOf("Canais em direto", "Mega Hits", "Rádios portuguesas")) }
-        item { ShelfRow("Música", listOf("Playlists", "Álbuns", "Artistas", "Mais ouvidos")) }
     }
 }
 
 @Composable
-private fun CatalogScreen(title: String, shelves: List<Shelf>) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        Text(title, color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold)
-        Spacer(Modifier.height(18.dp))
-        LazyColumn(
-            verticalArrangement = Arrangement.spacedBy(24.dp),
-            contentPadding = PaddingValues(bottom = 32.dp)
-        ) {
-            items(shelves) { shelf -> ShelfRow(shelf.title, shelf.items) }
+private fun MediaDetailScreen(item: MediaDetail, onBack: () -> Unit) {
+    Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("‹  Voltar", color = Color.White, modifier = Modifier.clickable { onBack() }.padding(8.dp))
+        AsyncImage(model = item.background.ifBlank { item.poster }, contentDescription = item.name, modifier = Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(18.dp)))
+        Text(item.name, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold)
+        Text(listOfNotNull(item.releaseInfo, item.runtime, item.imdbRating?.let { "IMDb $it" }).joinToString(" · "), color = Color(0xFFB8B8C8))
+        Text(item.description, color = Color.White.copy(.86f))
+        if (item.genres.isNotEmpty()) Text(item.genres.joinToString("  •  "), color = Color(0xFFE17A8B))
+        if (item.videos.isNotEmpty()) Text("Temporadas e episódios: ${item.videos.size}", color = Color.White, fontWeight = FontWeight.Bold)
+        Text("A seleção de fontes e a reprodução serão ligadas na próxima etapa.", color = Color(0xFFFFC56B))
+    }
+}
+
+@Composable
+private fun LiveScreen(tab: String, onTab: (String) -> Unit, items: List<LiveChannel>, busy: Boolean, status: String) {
+    Column(Modifier.fillMaxSize()) {
+        Text("TV & Rádio", color = Color.White, fontSize = 31.sp, fontWeight = FontWeight.Bold)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 12.dp)) {
+            listOf("Televisão", "Rádio").forEach { FocusNavItem(it, tab == it) { onTab(it) } }
         }
-    }
-}
-
-@Composable
-private fun LiveScreen(liveTab: String, onTabChange: (String) -> Unit) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        Text("TV & Rádio", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold)
-        Spacer(Modifier.height(16.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            listOf("Televisão", "Rádio").forEach { label ->
-                FocusNavItem(label, liveTab == label) { onTabChange(label) }
+        Text(if (busy) "A carregar…" else status, color = Color(0xFF9B9BAD), fontSize = 13.sp)
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(items, key = { it.id.ifBlank { it.name } }) { channel ->
+                Row(Modifier.fillMaxWidth().background(Color(0xFF191B2A), RoundedCornerShape(12.dp)).padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    AsyncImage(model = channel.logoUrl, contentDescription = channel.name, modifier = Modifier.size(48.dp))
+                    Text(channel.name, color = Color.White, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
-        Spacer(Modifier.height(20.dp))
-        if (liveTab == "Televisão") {
-            ShelfRow("Canais de televisão", listOf("CNN Portugal", "RTP 1", "SIC", "TVI", "CNN International"))
-        } else {
-            ShelfRow("Rádios portuguesas", listOf("Mega Hits", "Comercial", "M80", "Antena 1", "Smooth FM", "Observador"))
-        }
     }
 }
 
 @Composable
-private fun ShelfRow(title: String, entries: List<String>) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            items(entries) { entry -> MediaTile(entry) }
+private fun MusicScreen(tracks: List<MusicTrack>, busy: Boolean, status: String, query: String, onQuery: (String) -> Unit, search: () -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        Text("Música", color = Color.White, fontSize = 31.sp, fontWeight = FontWeight.Bold)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 12.dp)) {
+            OutlinedTextField(value = query, onValueChange = onQuery, modifier = Modifier.weight(1f), label = { Text("Pesquisar músicas") }, singleLine = true)
+            Button(onClick = search) { Text("Pesquisar") }
         }
-    }
-}
-
-@Composable
-private fun MediaTile(title: String) {
-    var focused by remember { mutableStateOf(false) }
-    val borderColor by animateColorAsState(
-        if (focused) Color(0xFFB9AEFF) else Color.White.copy(alpha = 0.08f),
-        label = "tile-focus"
-    )
-    Column(
-        modifier = Modifier
-            .width(190.dp)
-            .onFocusChanged { focused = it.isFocused }
-            .focusable()
-            .clickable { }
-            .clip(RoundedCornerShape(18.dp))
-            .background(
-                Brush.linearGradient(listOf(Color(0xFF282B48), Color(0xFF171A2C)))
-            )
-            .border(if (focused) 3.dp else 1.dp, borderColor, RoundedCornerShape(18.dp))
-            .padding(16.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(112.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFF3B3D60)),
-            contentAlignment = Alignment.Center
-        ) {
-            Text("▶", color = Color.White, fontSize = 27.sp)
+        Text(if (busy) "A carregar…" else status, color = Color(0xFF9B9BAD), fontSize = 13.sp)
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            items(tracks, key = { it.videoId }) { track ->
+                Row(Modifier.fillMaxWidth().background(Color(0xFF191B2A), RoundedCornerShape(12.dp)).padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    AsyncImage(model = track.artworkUrl, contentDescription = track.title, modifier = Modifier.size(58.dp).clip(RoundedCornerShape(8.dp)))
+                    Column(Modifier.weight(1f)) {
+                        Text(track.title, color = Color.White, fontWeight = FontWeight.Bold)
+                        Text(track.artist, color = Color(0xFFB8B8C8), fontSize = 13.sp)
+                    }
+                    Text(track.durationSec?.let { "${it / 60}:${(it % 60).toString().padStart(2, '0') }" }.orEmpty(), color = Color(0xFFB8B8C8))
+                }
+            }
         }
-        Spacer(Modifier.height(12.dp))
-        Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
 @Composable
 private fun FocusAction(title: String, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    Box(
-        modifier = Modifier
-            .onFocusChanged { focused = it.isFocused }
-            .focusable()
-            .clip(RoundedCornerShape(30.dp))
-            .background(if (focused) Color.White else Color(0xFF8A7BFF))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 22.dp, vertical = 12.dp)
-    ) {
-        Text(title, color = if (focused) Color(0xFF16132A) else Color.White, fontWeight = FontWeight.Bold)
+    Box(Modifier.onFocusChanged { focused = it.isFocused }.focusable().clip(RoundedCornerShape(24.dp))
+        .background(if (focused) Color.White else Color(0xFFB52C46)).clickable(onClick = onClick).padding(horizontal = 22.dp, vertical = 13.dp)) {
+        Text(title, color = if (focused) Color.Black else Color.White, fontWeight = FontWeight.Bold)
     }
 }
