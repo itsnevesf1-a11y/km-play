@@ -3,16 +3,16 @@
 
 @layer base {
   :root {
-    --bg-canvas: #000000;
-    --bg-surface: #141013;
-    --bg-elevated: #1E1418;
+    --bg-canvas: #070812;
+    --bg-surface: #111321;
+    --bg-elevated: #191B2D;
     --border-subtle: rgba(255, 255, 255, 0.1);
-    --accent-cinema: #FF3B30;
-    --accent-cinema-glow: rgba(255, 59, 48, 0.55);
+    --accent-cinema: #8174FF;
+    --accent-cinema-glow: rgba(129, 116, 255, 0.55);
   }
 
   html, body {
-    background-color: #000000;
+    background-color: #070812;
     color: #F5F5F7;
     font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     overflow-x: hidden;
@@ -29,7 +29,7 @@
   }
 }
 
-/* Smooth animated Black <-> Deep Red Cinema Gradient */
+/* Smooth animated midnight blue and violet cinema gradient */
 @keyframes cinemaRedGradientDrift {
   0% {
     background-position: 0% 20%, 100% 80%, 50% 0%;
@@ -43,11 +43,11 @@
 }
 
 .cinema-red-bg {
-  background-color: #050203;
+  background-color: #050610;
   background-image:
-    radial-gradient(ellipse 85% 60% at 15% 10%, rgba(168, 16, 28, 0.42), transparent 62%),
-    radial-gradient(ellipse 75% 55% at 88% 85%, rgba(120, 8, 18, 0.36), transparent 65%),
-    linear-gradient(135deg, #000000 0%, #160408 48%, #26060c 72%, #000000 100%);
+    radial-gradient(ellipse 85% 60% at 15% 10%, rgba(55, 62, 150, 0.38), transparent 62%),
+    radial-gradient(ellipse 75% 55% at 88% 85%, rgba(91, 48, 160, 0.30), transparent 65%),
+    linear-gradient(135deg, #050610 0%, #0B1028 48%, #17102D 72%, #050610 100%);
   background-size: 160% 160%, 160% 160%, 200% 200%;
   animation: cinemaRedGradientDrift 18s ease-in-out infinite alternate;
 }
@@ -92,7 +92,7 @@
   outline: none;
   box-shadow:
     0 0 0 3px #FFFFFF,
-    0 0 0 6px rgba(255, 59, 48, 0.78),
+    0 0 0 6px rgba(129, 116, 255, 0.82),
     0 20px 44px -10px rgba(0, 0, 0, 0.94);
   transform: scale(1.045);
   z-index: 30;
