@@ -1,4 +1,6 @@
 import { useEffect, useRef } from 'react';
+import { App as CapacitorApp } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
 import type { InputMode } from '../types/media';
 
 interface DpadOptions {
@@ -103,6 +105,30 @@ export function useTvDpadNavigation({
 }: DpadOptions) {
   const wasModalOpenRef = useRef(false);
   const savedPageFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+
+    let active = true;
+    let backListener: { remove: () => Promise<void> } | undefined;
+
+    void CapacitorApp.addListener('backButton', () => {
+      onBack?.();
+    }).then((listener) => {
+      if (active) {
+        backListener = listener;
+      } else {
+        void listener.remove();
+      }
+    }).catch(() => {
+      // The browser key handler remains available if the native listener is unavailable.
+    });
+
+    return () => {
+      active = false;
+      void backListener?.remove();
+    };
+  }, [onBack]);
 
   // Save page focus when a modal opens; focus modal autofocus target; restore page focus only when modal closes
   useEffect(() => {
