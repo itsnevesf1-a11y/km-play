@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LyricsPayload, MusicTrack } from '../types/media';
+import { apiUrl } from '../lib/api';
 
 interface YtPlayerInstance {
   loadVideoById: (videoId: string) => void;
@@ -223,7 +224,7 @@ export function useYumaMusicPlayer() {
         album: track.album || '',
         duration: String(track.durationSec || 0),
       });
-      fetch(`/api/music/lyrics?${lrcParams.toString()}`)
+      fetch(apiUrl(`/api/music/lyrics?${lrcParams.toString()}`))
         .then((r) => r.json())
         .then((data: LyricsPayload) => setLyrics(data))
         .catch(() => setLyrics({ found: false, synced: [], plain: '' }))
@@ -235,7 +236,7 @@ export function useYumaMusicPlayer() {
           title: track.title,
           artist: track.artist,
         });
-        const resp = await fetch(`/api/music/stream?${sParams.toString()}`);
+        const resp = await fetch(apiUrl(`/api/music/stream?${sParams.toString()}`));
         const data = await resp.json();
         if (!resp.ok) {
           throw new Error(data.error || 'Falha ao obter faixa.');
@@ -247,7 +248,7 @@ export function useYumaMusicPlayer() {
         if (data.streamUrl && audioRef.current) {
           activeEngineRef.current = 'audio';
           const audio = audioRef.current;
-          audio.src = data.streamUrl;
+          audio.src = apiUrl(data.streamUrl);
           audio.volume = volume;
           try {
             await audio.play();
