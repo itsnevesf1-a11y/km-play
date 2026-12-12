@@ -213,8 +213,7 @@ private fun FocusNavItem(title: String, selected: Boolean, onClick: () -> Unit) 
 private fun HomeScreen(status: String, configured: Boolean, explore: () -> Unit) {
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         Text("KM PLAY", color = Color(0xFFE35A70), fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
-        Text("O entretenimento
-à tua maneira.", color = Color.White, fontSize = 38.sp, lineHeight = 43.sp, fontWeight = FontWeight.ExtraBold)
+        Text("O entretenimento\nà tua maneira.", color = Color.White, fontSize = 38.sp, lineHeight = 43.sp, fontWeight = FontWeight.ExtraBold)
         Text(if (configured) status else "Primeiro, abre Definições e indica o endereço do servidor KM Play.", color = Color(0xFFB8B8C8), fontSize = 16.sp)
         FocusAction("Explorar filmes") { explore() }
         Text("Filmes · Séries · Televisão · Rádio · Música", color = Color(0xFF8F90A4))
