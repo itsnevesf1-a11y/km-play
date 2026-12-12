@@ -83,7 +83,7 @@ export const VideoPlaybackOverlay: React.FC<VideoPlaybackOverlayProps> = ({
   const [showSubMenu, setShowSubMenu] = useState(false);
   const [videoError, setVideoError] = useState<string | null>(null);
 
-  const absolutePlayableUrl = useMemo(() => apiUrl(activeStream.url), [activeStream.url]);
+  const absolutePlayableUrl = useMemo(() => activeStream.url ? apiUrl(activeStream.url) : '', [activeStream.url]);
 
   const vlcUrl = useMemo(() => {
     if (!absolutePlayableUrl) return '';
