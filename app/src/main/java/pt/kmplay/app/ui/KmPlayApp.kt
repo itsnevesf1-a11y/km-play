@@ -205,8 +205,9 @@ fun KmPlayApp() {
                         scope.launch {
                             try {
                                 val resolved = repository?.musicStream(track)
-                                val url = resolved?.streamUrl.orEmpty()
-                                if (url.startsWith("https://")) {
+                                val raw = resolved?.streamUrl.orEmpty()
+                                val url = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "${serverUrl.trimEnd('/')}/${raw.trimStart('/')}"
+                                if (raw.isNotBlank() && url.startsWith("https://")) {
                                     playbackTitle = "${track.title} · ${track.artist}"
                                     playbackAudioOnly = true
                                     playbackUrl = url
