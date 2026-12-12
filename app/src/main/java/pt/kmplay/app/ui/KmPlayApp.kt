@@ -295,7 +295,9 @@ private fun CatalogScreen(title: String, entries: List<MediaItem>, busy: Boolean
 }
 
 @Composable
-private fun MediaDetailScreen(item: MediaDetail, onBack: () -> Unit) {
+private fun MediaDetailScreen(
+    item: MediaDetail, onBack: () -> Unit, onPlay: (MediaItem) -> Unit, onEpisodePlay: (MediaItem) -> Unit
+) {
     Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("‹  Voltar", color = Color.White, modifier = Modifier.clickable { onBack() }.padding(8.dp))
         AsyncImage(model = item.background.ifBlank { item.poster }, contentDescription = item.name, modifier = Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(18.dp)))
@@ -303,8 +305,33 @@ private fun MediaDetailScreen(item: MediaDetail, onBack: () -> Unit) {
         Text(listOfNotNull(item.releaseInfo, item.runtime, item.imdbRating?.let { "IMDb $it" }).joinToString(" · "), color = Color(0xFFB8B8C8))
         Text(item.description, color = Color.White.copy(alpha = .86f))
         if (item.genres.isNotEmpty()) Text(item.genres.joinToString("  •  "), color = Color(0xFFE17A8B))
-        if (item.videos.isNotEmpty()) Text("Temporadas e episódios: ${item.videos.size}", color = Color.White, fontWeight = FontWeight.Bold)
-        Text("A seleção de fontes e a reprodução serão ligadas na próxima etapa.", color = Color(0xFFFFC56B))
+        FocusAction("Ver fontes disponíveis") {
+            onPlay(MediaItem(id = item.id, imdbId = item.imdbId, type = item.type, name = item.name, poster = item.poster))
+        }
+        if (item.videos.isNotEmpty()) {
+            Text("Episódios", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+            item.videos.sortedWith(compareBy({ it.season }, { it.episode })).forEach { episode ->
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF191B2A))
+                        .clickable {
+                            onEpisodePlay(MediaItem(
+                                id = item.id, imdbId = episode.id, type = "series",
+                                name = "${item.name} · S${episode.season} E${episode.episode} · ${episode.title}",
+                                poster = episode.thumbnail.ifBlank { item.poster }
+                            ))
+                        }.focusable().padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    AsyncImage(model = episode.thumbnail.ifBlank { item.poster }, contentDescription = episode.title, modifier = Modifier.size(100.dp, 58.dp).clip(RoundedCornerShape(8.dp)))
+                    Column(Modifier.weight(1f)) {
+                        Text("Temporada ${episode.season} · Episódio ${episode.episode}", color = Color(0xFFE17A8B), fontSize = 12.sp)
+                        Text(episode.title, color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text(episode.overview, color = Color(0xFFB8B8C8), maxLines = 2, fontSize = 12.sp)
+                    }
+                    Text("▶", color = Color.White)
+                }
+            }
+        }
     }
 }
 
