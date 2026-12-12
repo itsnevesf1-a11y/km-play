@@ -1052,6 +1052,10 @@ async function createServer() {
 
   app.use(express.json({ limit: '1mb' }));
 
+  app.get('/health', (_req: Request, res: Response) => {
+    res.json({ ok: true, service: 'km-play-api' });
+  });
+
   // 1. Live TV & Radio API (Strictly separated)
   app.get('/api/tv-radio', async (req: Request, res: Response) => {
     try {
