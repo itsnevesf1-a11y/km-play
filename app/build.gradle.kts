@@ -21,6 +21,13 @@ android {
         disable += "NullSafeMutableLiveData"
     }
 
+    buildTypes {
+        getByName("release") {
+            // Installable test build; production distribution must use a private release keystore.
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true
