@@ -312,6 +312,7 @@ export const LiveTvRadioPlayer: React.FC<LiveTvRadioPlayerProps> = ({
         </div>
 
         <div data-tv-row="true" className="flex flex-wrap items-center gap-2.5">
+{mode === 'tv' && (
           <button
             type="button"
             onClick={() => setOnlyFavorites((v) => !v)}
@@ -324,6 +325,7 @@ export const LiveTvRadioPlayer: React.FC<LiveTvRadioPlayerProps> = ({
             <Star className="w-4 h-4" />
             <span>Favoritos</span>
           </button>
+          )}
 
           <button
             type="button"
@@ -501,7 +503,7 @@ export const LiveTvRadioPlayer: React.FC<LiveTvRadioPlayerProps> = ({
                 <Plus className="w-4 h-4" />
               </button>
 
-              {selectedChannel && (
+{mode === 'tv' && selectedChannel && (
                 <button
                   type="button"
                   aria-label="Favorito"
@@ -603,6 +605,7 @@ export const LiveTvRadioPlayer: React.FC<LiveTvRadioPlayerProps> = ({
                       </div>
                     </button>
 
+{mode === 'tv' && (
                     <button
                       type="button"
                       aria-label={`Favoritar ${ch.name}`}
@@ -613,6 +616,7 @@ export const LiveTvRadioPlayer: React.FC<LiveTvRadioPlayerProps> = ({
                     >
                       <Star className="w-4 h-4" fill={isFav ? 'currentColor' : 'none'} />
                     </button>
+                    )}
                   </div>
                 );
               })
