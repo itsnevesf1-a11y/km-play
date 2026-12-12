@@ -904,7 +904,7 @@ export default function App() {
               items={homeFeaturedItems}
               badgeText="Em Destaque · HDHub, Torrentio & Legendas PT"
               fallbackTitle="Cinema, Séries, TV & Música"
-              fallbackDescription="Plataforma de entretenimento ao estilo Apple TV com reprodução imediata, legendas em Português, TV e Rádio verificadas e música internacional."
+              fallbackDescription="Uma seleção cinematográfica de filmes e séries, televisão em direto, rádio e música, numa experiência premium para ecrãs grandes."
               myList={myList}
               onWatchNow={(item) => openItemDetails(item, true)}
               onOpenDetails={(item) => openItemDetails(item, false)}
@@ -922,6 +922,24 @@ export default function App() {
                 onSelect={(item) => openItemDetails(item)}
               />
             )}
+
+            {/* 3. Featured Movies */}
+              <HorizontalRail
+                title="Filmes em Destaque"
+                subtitle="Abre o submenu para detalhes e carrega em Reproduzir quando quiseres ver"
+                items={movieCatalogs.top || []}
+                inputMode={inputMode}
+                onSelect={(item) => openItemDetails(item)}
+              />
+
+            {/* 4. Featured Series */}
+            <HorizontalRail
+              title="Séries em Destaque"
+              subtitle="Episódios com miniatura e reprodução imediata"
+              items={seriesCatalogs.top || []}
+              inputMode={inputMode}
+              onSelect={(item) => openItemDetails(item)}
+            />
 
             {/* 2. International Music Playlists with Favorite Button */}
             {musicPlaylists.length > 0 && (
@@ -998,24 +1016,6 @@ export default function App() {
                 </div>
               </section>
             )}
-
-            {/* 3. Featured Movies */}
-              <HorizontalRail
-                title="Filmes em Destaque"
-                subtitle="Abre o submenu para detalhes e carrega em Reproduzir quando quiseres ver"
-                items={movieCatalogs.top || []}
-                inputMode={inputMode}
-                onSelect={(item) => openItemDetails(item)}
-              />
-
-            {/* 4. Featured Series */}
-            <HorizontalRail
-              title="Séries em Destaque"
-              subtitle="Episódios com miniatura e reprodução imediata"
-              items={seriesCatalogs.top || []}
-              inputMode={inputMode}
-              onSelect={(item) => openItemDetails(item)}
-            />
 
             {/* 5. Live Verified TV Channels */}
             {activeTvChannels.length > 0 && (
