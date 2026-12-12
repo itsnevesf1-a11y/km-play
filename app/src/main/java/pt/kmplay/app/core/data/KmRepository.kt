@@ -9,6 +9,7 @@ class KmRepository(private val api: KmApi) {
     suspend fun details(item: MediaItem) = api.mediaDetail(item.type, item.imdbId)
     suspend fun streams(item: MediaItem, addons: List<AddonConfig> = emptyList()) =
         api.streams(StreamRequest(item.type, item.imdbId, addons))
+    suspend fun validateAddon(url: String) = api.validateAddon(mapOf("url" to url)).addon
     suspend fun subtitles(item: MediaItem) = api.subtitles(item.type, item.imdbId)
     suspend fun music() = api.musicDiscover()
     suspend fun searchMusic(query: String) = api.musicSearch(query)
