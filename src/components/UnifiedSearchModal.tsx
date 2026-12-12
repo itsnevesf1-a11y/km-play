@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { apiUrl } from '../lib/api';
 import {
   Search,
   X,
@@ -94,12 +95,12 @@ export const UnifiedSearchModal: React.FC<UnifiedSearchModalProps> = ({
     try {
       const [movRes, serRes, musicRes] = await Promise.allSettled([
         fetch(
-          `/api/nuvio/catalog?addonUrl=${encodeURIComponent('https://v3-cinemeta.strem.io')}&type=movie&id=top&search=${encodeURIComponent(q)}`
+          apiUrl(`/api/nuvio/catalog?addonUrl=${encodeURIComponent('https://v3-cinemeta.strem.io')}&type=movie&id=top&search=${encodeURIComponent(q)}`)
         ).then((r) => r.json()),
         fetch(
-          `/api/nuvio/catalog?addonUrl=${encodeURIComponent('https://v3-cinemeta.strem.io')}&type=series&id=top&search=${encodeURIComponent(q)}`
+          apiUrl(`/api/nuvio/catalog?addonUrl=${encodeURIComponent('https://v3-cinemeta.strem.io')}&type=series&id=top&search=${encodeURIComponent(q)}`)
         ).then((r) => r.json()),
-        fetch(`/api/music/search?q=${encodeURIComponent(q)}`).then((r) => r.json()),
+        fetch(apiUrl(`/api/music/search?q=${encodeURIComponent(q)}`)).then((r) => r.json()),
       ]);
 
       setMovies(movRes.status === 'fulfilled' ? movRes.value.metas || [] : []);
