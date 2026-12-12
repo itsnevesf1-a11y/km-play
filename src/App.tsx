@@ -206,6 +206,7 @@ export default function App() {
       else if (selectedMedia) setSelectedMedia(null);
       else if (searchOpen) setSearchOpen(false);
       else if (showMyListOnly) setShowMyListOnly(false);
+      else if (activeTab === 'radio') setActiveTab('tv');
       else if (activeTab === 'music' && musicBackRef.current?.()) return;
       else if (activeTab !== 'home') setActiveTab('home');
     },
