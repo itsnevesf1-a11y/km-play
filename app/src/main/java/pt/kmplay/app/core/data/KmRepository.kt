@@ -1,0 +1,16 @@
+package pt.kmplay.app.core.data
+
+import pt.kmplay.app.core.model.*
+import pt.kmplay.app.core.network.KmApi
+
+class KmRepository(private val api: KmApi) {
+    suspend fun movies(search: String? = null) = api.catalog(type = "movie", search = search)
+    suspend fun series(search: String? = null) = api.catalog(type = "series", search = search)
+    suspend fun details(item: MediaItem) = api.mediaDetail(item.type, item.imdbId)
+    suspend fun streams(item: MediaItem, addons: List<AddonConfig> = emptyList()) =
+        api.streams(StreamRequest(item.type, item.imdbId, addons))
+    suspend fun subtitles(item: MediaItem) = api.subtitles(item.type, item.imdbId)
+    suspend fun music() = api.musicDiscover()
+    suspend fun searchMusic(query: String) = api.musicSearch(query)
+    suspend fun tvRadio(refresh: Boolean = false) = api.tvRadio(if (refresh) 1 else null)
+}
