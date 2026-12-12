@@ -141,7 +141,14 @@ fun KmPlayApp() {
                         catch (e: Exception) { status = "Erro nos detalhes: ${e.message}" }
                     }
                 }
-                KmSection.LIVE -> LiveScreen(liveTab, { liveTab = it }, if (liveTab == "Televisão") channels else radios, busy, status)
+                KmSection.LIVE -> LiveScreen(liveTab, { liveTab = it }, if (liveTab == "Televisão") channels else radios, busy, status) { channel ->
+                    val url = channel.playbackUrl.ifBlank { channel.streamUrl }
+                    if (url.startsWith("https://")) {
+                        playbackTitle = channel.name
+                        playbackAudioOnly = channel.mode.equals("radio", true)
+                        playbackUrl = url
+                    } else status = "Este canal não disponibilizou um endereço de reprodução válido."
+                }
                 KmSection.MUSIC -> MusicScreen(tracks, busy, status, search, { search = it }) {
                     scope.launch {
                         try { tracks = repository?.searchMusic(search)?.tracks.orEmpty(); status = "${tracks.size} resultados" }
@@ -250,7 +257,7 @@ private fun MediaDetailScreen(item: MediaDetail, onBack: () -> Unit) {
 }
 
 @Composable
-private fun LiveScreen(tab: String, onTab: (String) -> Unit, items: List<LiveChannel>, busy: Boolean, status: String) {
+private fun LiveScreen(tab: String, onTab: (String) -> Unit, items: List<LiveChannel>, busy: Boolean, status: String, onPlay: (LiveChannel) -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Text("TV & Rádio", color = Color.White, fontSize = 31.sp, fontWeight = FontWeight.Bold)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 12.dp)) {
@@ -259,7 +266,7 @@ private fun LiveScreen(tab: String, onTab: (String) -> Unit, items: List<LiveCha
         Text(if (busy) "A carregar…" else status, color = Color(0xFF9B9BAD), fontSize = 13.sp)
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(items, key = { it.id.ifBlank { it.name } }) { channel ->
-                Row(Modifier.fillMaxWidth().background(Color(0xFF191B2A), RoundedCornerShape(12.dp)).padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth().background(Color(0xFF191B2A), RoundedCornerShape(12.dp)).clickable { onPlay(channel) }.focusable().padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     AsyncImage(model = channel.logoUrl, contentDescription = channel.name, modifier = Modifier.size(48.dp))
                     Text(channel.name, color = Color.White, fontWeight = FontWeight.SemiBold)
                 }
