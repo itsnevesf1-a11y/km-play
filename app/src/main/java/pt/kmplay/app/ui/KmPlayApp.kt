@@ -185,7 +185,8 @@ fun KmPlayApp() {
                     }
                 }
                 KmSection.LIVE -> LiveScreen(liveTab, { liveTab = it }, if (liveTab == "Televisão") channels else radios, busy, status) { channel ->
-                    val url = channel.playbackUrl.ifBlank { channel.streamUrl }
+                    val raw = channel.playbackUrl.ifBlank { channel.streamUrl }
+                    val url = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "${serverUrl.trimEnd('/')}/${raw.trimStart('/')}"
                     if (url.startsWith("https://")) {
                         playbackTitle = channel.name
                         playbackAudioOnly = channel.mode.equals("radio", true)
