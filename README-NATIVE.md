@@ -24,6 +24,7 @@ A aplicação Android está a ser migrada para **Kotlin + Jetpack Compose**, sem
 - Configuração persistente do endereço base do servidor, exigindo HTTPS.
 - Componente de reprodução Media3 com suporte a legendas WebVTT.
 - Ecrã de seleção de fontes para filmes e episódios, com ordenação de fontes diretas e preferência 1080p/720p.
+- Gestão de addons Stremio na área Definições: validação do manifest pelo backend, persistência local e remoção de addons personalizados; os providers integrados permanecem ativos.
 - Consulta de legendas do endpoint OpenSubtitles, com seleção e pré-seleção de Português (PT) ou Português (BR).
 - Temporadas e episódios apresentados individualmente e ligados à pesquisa de fontes.
 - Seleção de canais de TV e rádio ligada ao Media3, incluindo resolução dos caminhos relativos de proxy para o domínio HTTPS configurado.
@@ -33,7 +34,7 @@ A aplicação Android está a ser migrada para **Kotlin + Jetpack Compose**, sem
 ## Trabalho ainda necessário — não considerar concluído
 
 - Fallback de reprodução YouTube Music quando não existe URL de áudio direto, letras sincronizadas e controlos completos de música.
-- Gestão de addons Stremio personalizados na interface nativa; o backend já expõe validação de manifest e tem Torrentio entre as fontes predefinidas.
+- Verificar compatibilidade dos manifests dos addons personalizados e testar a agregação de fontes em execução.
 - Layout final de TV e tablet, foco D-pad em todos os controlos e validação de orientação.
 - Testes de compilação, testes em Android TV/tablet e validação do backend HTTPS público.
 - Verificação de compatibilidade de cada fonte (incluindo torrents, HLS e DASH) no dispositivo real.
