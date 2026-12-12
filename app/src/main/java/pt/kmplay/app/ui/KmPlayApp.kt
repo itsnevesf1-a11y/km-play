@@ -149,12 +149,28 @@ fun KmPlayApp() {
                         playbackUrl = url
                     } else status = "Este canal não disponibilizou um endereço de reprodução válido."
                 }
-                KmSection.MUSIC -> MusicScreen(tracks, busy, status, search, { search = it }) {
-                    scope.launch {
-                        try { tracks = repository?.searchMusic(search)?.tracks.orEmpty(); status = "${tracks.size} resultados" }
-                        catch (e: Exception) { status = "Pesquisa falhou: ${e.message}" }
+                KmSection.MUSIC -> MusicScreen(
+                    tracks, busy, status, search, { search = it },
+                    onSearch = {
+                        scope.launch {
+                            try { tracks = repository?.searchMusic(search)?.tracks.orEmpty(); status = "${tracks.size} resultados" }
+                            catch (e: Exception) { status = "Pesquisa falhou: ${e.message}" }
+                        }
+                    },
+                    onPlay = { track ->
+                        scope.launch {
+                            try {
+                                val resolved = repository?.musicStream(track)
+                                val url = resolved?.streamUrl.orEmpty()
+                                if (url.startsWith("https://")) {
+                                    playbackTitle = "${track.title} · ${track.artist}"
+                                    playbackAudioOnly = true
+                                    playbackUrl = url
+                                } else status = "O servidor não forneceu fluxo de áudio direto; falta integrar o fallback YouTube Music."
+                            } catch (e: Exception) { status = "Falha ao iniciar música: ${e.message}" }
+                        }
                     }
-                }
+                )
                 KmSection.SETTINGS -> SettingsScreen(serverDraft, { serverDraft = it }, status, {
                     scope.launch {
                         try {
@@ -276,17 +292,20 @@ private fun LiveScreen(tab: String, onTab: (String) -> Unit, items: List<LiveCha
 }
 
 @Composable
-private fun MusicScreen(tracks: List<MusicTrack>, busy: Boolean, status: String, query: String, onQuery: (String) -> Unit, search: () -> Unit) {
+private fun MusicScreen(
+    tracks: List<MusicTrack>, busy: Boolean, status: String, query: String,
+    onQuery: (String) -> Unit, onSearch: () -> Unit, onPlay: (MusicTrack) -> Unit
+) {
     Column(Modifier.fillMaxSize()) {
         Text("Música", color = Color.White, fontSize = 31.sp, fontWeight = FontWeight.Bold)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 12.dp)) {
             OutlinedTextField(value = query, onValueChange = onQuery, modifier = Modifier.weight(1f), label = { Text("Pesquisar músicas") }, singleLine = true)
-            Button(onClick = search) { Text("Pesquisar") }
+            Button(onClick = onSearch) { Text("Pesquisar") }
         }
         Text(if (busy) "A carregar…" else status, color = Color(0xFF9B9BAD), fontSize = 13.sp)
         LazyColumn(verticalArrangement = Arrangement.spacedBy(9.dp)) {
             items(tracks, key = { it.videoId }) { track ->
-                Row(Modifier.fillMaxWidth().background(Color(0xFF191B2A), RoundedCornerShape(12.dp)).padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth().background(Color(0xFF191B2A), RoundedCornerShape(12.dp)).clickable { onPlay(track) }.focusable().padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     AsyncImage(model = track.artworkUrl, contentDescription = track.title, modifier = Modifier.size(58.dp).clip(RoundedCornerShape(8.dp)))
                     Column(Modifier.weight(1f)) {
                         Text(track.title, color = Color.White, fontWeight = FontWeight.Bold)
