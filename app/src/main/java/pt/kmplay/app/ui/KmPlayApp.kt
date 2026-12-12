@@ -135,7 +135,24 @@ fun KmPlayApp() {
         ) {
             TopNavigation(selected) { selected = it; detail = null }
             Spacer(Modifier.height(20.dp))
-            if (playbackUrl != null) {
+            if (playbackUrl != null && selected == KmSection.LIVE) {
+                LivePlaybackScreen(
+                    title = playbackTitle,
+                    streamUrl = playbackUrl!!,
+                    audioOnly = playbackAudioOnly,
+                    channels = if (liveTab == "Televisão") channels else radios,
+                    onBack = { playbackUrl = null; playbackSubtitleUrl = null },
+                    onPlay = { channel ->
+                        val raw = channel.playbackUrl.ifBlank { channel.streamUrl }
+                        val nextUrl = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "${serverUrl.trimEnd('/')}/${raw.trimStart('/')}"
+                        if (nextUrl.startsWith("https://")) {
+                            playbackTitle = channel.name
+                            playbackAudioOnly = channel.mode.equals("radio", true)
+                            playbackUrl = nextUrl
+                        }
+                    }
+                )
+            } else if (playbackUrl != null) {
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text("‹  Voltar", color = Color.White, modifier = Modifier.clickable { playbackUrl = null }.padding(8.dp))
@@ -467,6 +484,48 @@ private fun SourcePickerScreen(
                         if (stream.seeders > 0) Text("${stream.seeders} seeders", color = Color(0xFF8F90A4), fontSize = 11.sp)
                     }
                     Text("▶", color = Color(0xFFE35A70), fontSize = 20.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LivePlaybackScreen(
+    title: String,
+    streamUrl: String,
+    audioOnly: Boolean,
+    channels: List<LiveChannel>,
+    onBack: () -> Unit,
+    onPlay: (LiveChannel) -> Unit
+) {
+    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+        Column(Modifier.weight(0.68f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("‹  Voltar", color = Color.White, modifier = Modifier.clickable { onBack() }.focusable().padding(8.dp))
+                Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 21.sp)
+            }
+            KmMediaPlayer(
+                streamUrl = streamUrl,
+                isAudioOnly = audioOnly,
+                modifier = Modifier.fillMaxWidth().weight(1f)
+            )
+        }
+        Column(Modifier.weight(0.32f).fillMaxHeight()) {
+            Text(if (audioOnly) "Rádios" else "Canais", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+            Text("A mudar de canal mantém o leitor nesta página.", color = Color(0xFF9B9BAD), fontSize = 11.sp, modifier = Modifier.padding(vertical = 8.dp))
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(channels, key = { it.id.ifBlank { it.name } }) { channel ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                            .background(if (channel.name == title) Color(0xFF492331) else Color(0xFF191B2A))
+                            .clickable { onPlay(channel) }.focusable().padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        AsyncImage(model = channel.logoUrl, contentDescription = channel.name, modifier = Modifier.size(38.dp))
+                        Text(channel.name, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    }
                 }
             }
         }
