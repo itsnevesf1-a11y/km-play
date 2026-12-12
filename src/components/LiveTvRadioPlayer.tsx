@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { GENERATED_IMAGES } from '../data/defaults';
 import type { InputMode, LiveChannel } from '../types/media';
+import { apiUrl } from '../lib/api';
 
 interface LiveTvRadioPlayerProps {
   mode: 'tv' | 'radio';
@@ -144,7 +145,7 @@ export const LiveTvRadioPlayer: React.FC<LiveTvRadioPlayerProps> = ({
     if (ch.streamFormat === 'audio') {
       const audio = audioRef.current;
       if (!audio) return;
-      audio.src = ch.playbackUrl;
+      audio.src = apiUrl(ch.playbackUrl);
       audio.volume = volume;
       audio.muted = isMuted;
 
@@ -189,7 +190,7 @@ export const LiveTvRadioPlayer: React.FC<LiveTvRadioPlayerProps> = ({
           setIsPlaying(true);
           setIsBuffering(false);
         });
-        player.initialize(video, ch.playbackUrl, true);
+        player.initialize(video, apiUrl(ch.playbackUrl), true);
         video.volume = volume;
         video.muted = isMuted;
       } catch {
@@ -211,7 +212,7 @@ export const LiveTvRadioPlayer: React.FC<LiveTvRadioPlayerProps> = ({
         backBufferLength: 30,
       });
       hlsRef.current = hls;
-      hls.loadSource(ch.playbackUrl);
+      hls.loadSource(apiUrl(ch.playbackUrl));
       hls.attachMedia(mediaEl);
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         mediaEl
@@ -230,7 +231,7 @@ export const LiveTvRadioPlayer: React.FC<LiveTvRadioPlayerProps> = ({
         }
       });
     } else if (mediaEl.canPlayType('application/vnd.apple.mpegurl')) {
-      mediaEl.src = ch.playbackUrl;
+      mediaEl.src = apiUrl(ch.playbackUrl);
       mediaEl
         .play()
         .then(() => {
