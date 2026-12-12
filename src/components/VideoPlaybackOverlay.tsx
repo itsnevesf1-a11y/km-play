@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { BUFFERING_PHRASES_PT } from '../data/bufferingPhrases';
 import type { SubtitleTrack } from '../types/media';
+import { apiUrl } from '../lib/api';
 
 export interface ActiveVideoPlayback {
   title: string;
@@ -82,16 +83,7 @@ export const VideoPlaybackOverlay: React.FC<VideoPlaybackOverlayProps> = ({
   const [showSubMenu, setShowSubMenu] = useState(false);
   const [videoError, setVideoError] = useState<string | null>(null);
 
-  const absolutePlayableUrl = useMemo(() => {
-    if (!activeStream.url) return '';
-    if (activeStream.url.startsWith('http://') || activeStream.url.startsWith('https://')) {
-      return activeStream.url;
-    }
-    if (typeof window !== 'undefined') {
-      return `${window.location.origin}${activeStream.url}`;
-    }
-    return activeStream.url;
-  }, [activeStream.url]);
+  const absolutePlayableUrl = useMemo(() => apiUrl(activeStream.url), [activeStream.url]);
 
   const vlcUrl = useMemo(() => {
     if (!absolutePlayableUrl) return '';
@@ -185,7 +177,7 @@ export const VideoPlaybackOverlay: React.FC<VideoPlaybackOverlayProps> = ({
 
     if (activeStream.url.includes('.m3u8') && Hls.isSupported()) {
       hls = new Hls({ enableWorker: true });
-      hls.loadSource(activeStream.url);
+      hls.loadSource(absolutePlayableUrl);
       hls.attachMedia(video);
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         video.play().catch(() => {});
@@ -194,14 +186,14 @@ export const VideoPlaybackOverlay: React.FC<VideoPlaybackOverlayProps> = ({
         if (data.fatal) handleSourceError('Erro ao reproduzir vídeo.');
       });
     } else {
-      video.src = activeStream.url;
+      video.src = absolutePlayableUrl;
       video.play().catch(() => setIsPlaying(false));
     }
 
     return () => {
       hls?.destroy();
     };
-  }, [activeStream]);
+  }, [activeStream, absolutePlayableUrl]);
 
   useEffect(() => {
     const video = videoRef.current;
