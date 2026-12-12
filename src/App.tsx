@@ -230,7 +230,7 @@ export default function App() {
       const radioOrder = ['comercial', 'mega hits', 'm80', 'antena 1', 'smooth fm', 'observador'];
       const orderedRadio = (data.radio || [])
         .filter((c: LiveChannel) => c.mode === 'radio')
-        .map((channel: LiveChannel) => ({ channel, key: channel.name.normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase() }))
+        .map((channel: LiveChannel) => ({ channel, key: channel.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase() }))
         .filter(({ key }: { key: string }) => radioOrder.some((name) => key.includes(name)))
         .sort((a: { channel: LiveChannel; key: string }, b: { channel: LiveChannel; key: string }) => {
           const ai = radioOrder.findIndex((name) => a.key.includes(name));
