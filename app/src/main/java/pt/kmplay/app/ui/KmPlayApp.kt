@@ -31,6 +31,8 @@ import pt.kmplay.app.core.model.LiveChannel
 import pt.kmplay.app.core.model.MediaDetail
 import pt.kmplay.app.core.model.MediaItem
 import pt.kmplay.app.core.model.MusicTrack
+import pt.kmplay.app.core.model.MediaStream
+import pt.kmplay.app.core.model.SubtitleTrack
 import pt.kmplay.app.core.network.KmApiFactory
 import pt.kmplay.app.core.settings.KmServerSettings
 
@@ -60,6 +62,9 @@ fun KmPlayApp() {
     var playbackUrl by remember { mutableStateOf<String?>(null) }
     var playbackTitle by remember { mutableStateOf("") }
     var playbackAudioOnly by remember { mutableStateOf(false) }
+    var streamChoices by remember { mutableStateOf<List<MediaStream>>(emptyList()) }
+    var subtitleChoices by remember { mutableStateOf<List<SubtitleTrack>>(emptyList()) }
+    var sourceTitle by remember { mutableStateOf("") }
 
     val repository = remember(serverUrl) {
         serverUrl.takeIf { it.isNotBlank() }?.let {
@@ -125,8 +130,40 @@ fun KmPlayApp() {
                     }
                     KmMediaPlayer(streamUrl = playbackUrl!!, isAudioOnly = playbackAudioOnly, modifier = Modifier.fillMaxWidth().weight(1f))
                 }
+            } else if (streamChoices.isNotEmpty()) {
+                SourcePickerScreen(sourceTitle, streamChoices, subtitleChoices, onBack = { streamChoices = emptyList() }) { stream, subtitle ->
+                    val base = serverUrl.trimEnd('/')
+                    val raw = stream.playbackUrl ?: stream.torrentStreamUrl ?: stream.url.orEmpty()
+                    val url = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "$base/$raw".replace("$base//", "$base/")
+                    if (url.startsWith("https://")) {
+                        playbackTitle = stream.title
+                        playbackAudioOnly = false
+                        playbackUrl = url
+                        streamChoices = emptyList()
+                    } else status = "A fonte não tem um endereço HTTPS válido."
+                }
             } else if (detail != null) {
-                MediaDetailScreen(detail!!, onBack = { detail = null })
+                MediaDetailScreen(detail!!, onBack = { detail = null }, onPlay = { media ->
+                    scope.launch {
+                        try {
+                            val groups = repository?.streams(media)?.groups.orEmpty()
+                            streamChoices = groups.flatMap { it.streams }
+                            subtitleChoices = repository?.subtitles(media)?.subtitles.orEmpty()
+                            sourceTitle = media.name
+                            if (streamChoices.isEmpty()) status = "Não foram encontradas fontes para este conteúdo."
+                        } catch (e: Exception) { status = "Erro ao procurar fontes: " + (e.message ?: "erro") }
+                    }
+                }, onEpisodePlay = { episode ->
+                    scope.launch {
+                        try {
+                            val groups = repository?.streams(episode)?.groups.orEmpty()
+                            streamChoices = groups.flatMap { it.streams }
+                            subtitleChoices = repository?.subtitles(episode)?.subtitles.orEmpty()
+                            sourceTitle = episode.name
+                            if (streamChoices.isEmpty()) status = "Não foram encontradas fontes para este episódio."
+                        } catch (e: Exception) { status = "Erro ao procurar fontes: " + (e.message ?: "erro") }
+                    }
+                })
             } else when (selected) {
                 KmSection.HOME -> HomeScreen(status, serverUrl.isNotBlank()) { selected = KmSection.MOVIES }
                 KmSection.MOVIES -> CatalogScreen("Filmes", movies, busy, status) { item ->
