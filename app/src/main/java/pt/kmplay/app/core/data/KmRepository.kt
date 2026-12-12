@@ -12,5 +12,9 @@ class KmRepository(private val api: KmApi) {
     suspend fun subtitles(item: MediaItem) = api.subtitles(item.type, item.imdbId)
     suspend fun music() = api.musicDiscover()
     suspend fun searchMusic(query: String) = api.musicSearch(query)
+    suspend fun musicStream(track: MusicTrack) =
+        api.musicStream(track.videoId, track.title, track.artist)
+    suspend fun lyrics(track: MusicTrack) =
+        api.lyrics(track.title, track.artist, track.album, track.durationSec)
     suspend fun tvRadio(refresh: Boolean = false) = api.tvRadio(if (refresh) 1 else null)
 }
