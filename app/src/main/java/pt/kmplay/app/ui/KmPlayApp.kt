@@ -31,6 +31,7 @@ import pt.kmplay.app.core.model.LiveChannel
 import pt.kmplay.app.core.model.MediaDetail
 import pt.kmplay.app.core.model.MediaItem
 import pt.kmplay.app.core.model.MusicTrack
+import pt.kmplay.app.core.model.LyricsLine
 import pt.kmplay.app.core.model.MediaStream
 import pt.kmplay.app.core.model.AddonConfig
 import pt.kmplay.app.core.model.SubtitleTrack
@@ -66,6 +67,9 @@ fun KmPlayApp() {
     var playbackTitle by remember { mutableStateOf("") }
     var playbackAudioOnly by remember { mutableStateOf(false) }
     var playbackSubtitleUrl by remember { mutableStateOf<String?>(null) }
+    var syncedLyrics by remember { mutableStateOf<List<LyricsLine>>(emptyList()) }
+    var plainLyrics by remember { mutableStateOf("") }
+    var playbackPositionMs by remember { mutableStateOf(0L) }
     var streamChoices by remember { mutableStateOf<List<MediaStream>>(emptyList()) }
     var subtitleChoices by remember { mutableStateOf<List<SubtitleTrack>>(emptyList()) }
     var sourceTitle by remember { mutableStateOf("") }
@@ -134,7 +138,15 @@ fun KmPlayApp() {
                         Text("‹  Voltar", color = Color.White, modifier = Modifier.clickable { playbackUrl = null }.padding(8.dp))
                         Text(playbackTitle, color = Color.White, fontWeight = FontWeight.Bold)
                     }
-                    KmMediaPlayer(streamUrl = playbackUrl!!, subtitleUrl = playbackSubtitleUrl, isAudioOnly = playbackAudioOnly, modifier = Modifier.fillMaxWidth().weight(1f))
+                    KmMediaPlayer(
+                        streamUrl = playbackUrl!!, subtitleUrl = playbackSubtitleUrl,
+                        isAudioOnly = playbackAudioOnly,
+                        modifier = Modifier.fillMaxWidth().then(if (playbackAudioOnly) Modifier.height(210.dp) else Modifier.weight(1f)),
+                        onPositionChanged = { playbackPositionMs = it }
+                    )
+                    if (playbackAudioOnly && (syncedLyrics.isNotEmpty() || plainLyrics.isNotBlank())) {
+                        LyricsPanel(syncedLyrics, plainLyrics, playbackPositionMs)
+                    }
                 }
             } else if (streamChoices.isNotEmpty()) {
                 SourcePickerScreen(sourceTitle, streamChoices, subtitleChoices, onBack = { streamChoices = emptyList() }) { stream, subtitle ->
@@ -213,6 +225,11 @@ fun KmPlayApp() {
                                 if (raw.isNotBlank() && url.startsWith("https://")) {
                                     playbackTitle = "${track.title} · ${track.artist}"
                                     playbackAudioOnly = true
+                                    playbackSubtitleUrl = null
+                                    playbackPositionMs = 0L
+                                    val lyricResult = repository?.lyrics(track)
+                                    syncedLyrics = lyricResult?.synced.orEmpty()
+                                    plainLyrics = lyricResult?.plain.orEmpty()
                                     playbackUrl = url
                                 } else status = "O servidor não forneceu fluxo de áudio direto; falta integrar o fallback YouTube Music."
                             } catch (e: Exception) { status = "Falha ao iniciar música: ${e.message}" }
@@ -468,6 +485,25 @@ private fun MusicScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun LyricsPanel(lines: List<LyricsLine>, plain: String, positionMs: Long) {
+    val activeIndex = lines.indexOfLast { it.time * 1000.0 <= positionMs }
+    if (lines.isNotEmpty()) {
+        LazyColumn(Modifier.fillMaxWidth().height(220.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(lines.size) { index ->
+                Text(
+                    lines[index].text,
+                    color = if (index == activeIndex) Color.White else Color(0xFF77798D),
+                    fontSize = if (index == activeIndex) 20.sp else 15.sp,
+                    fontWeight = if (index == activeIndex) FontWeight.Bold else FontWeight.Medium
+                )
+            }
+        }
+    } else {
+        Text(plain, color = Color(0xFFB8B8C8), modifier = Modifier.fillMaxWidth().height(220.dp))
     }
 }
 
