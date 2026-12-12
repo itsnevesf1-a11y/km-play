@@ -1,6 +1,9 @@
 name: KM Play Android APK
 
 on:
+  push:
+    branches:
+      - km-native-compose-tv-tablet
   workflow_dispatch:
 
 permissions:
