@@ -80,9 +80,9 @@ export const LiveTvRadioPlayer: React.FC<LiveTvRadioPlayerProps> = ({
   );
 
   const list = useMemo(() => {
-    if (!onlyFavorites) return strictChannels;
+    if (mode !== 'tv' || !onlyFavorites) return strictChannels;
     return strictChannels.filter((c) => favoriteIds.includes(c.id));
-  }, [strictChannels, onlyFavorites, favoriteIds]);
+  }, [strictChannels, mode, onlyFavorites, favoriteIds]);
 
   useEffect(() => {
     if (initialChannelId) {
