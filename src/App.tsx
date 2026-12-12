@@ -125,7 +125,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('home');
   const [showMyListOnly, setShowMyListOnly] = useState(false);
   const [favFilter, setFavFilter] = useState<
-    'all' | 'movies' | 'series' | 'tracks' | 'albums' | 'playlists' | 'tv' | 'radio'
+    'all' | 'movies' | 'series' | 'tracks' | 'albums' | 'playlists' | 'tv'
   >('all');
 
   const [addons, setAddons] = useState<StremioAddon[]>(loadAddons);
