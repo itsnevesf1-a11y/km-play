@@ -62,6 +62,7 @@ fun KmPlayApp() {
     var playbackUrl by remember { mutableStateOf<String?>(null) }
     var playbackTitle by remember { mutableStateOf("") }
     var playbackAudioOnly by remember { mutableStateOf(false) }
+    var playbackSubtitleUrl by remember { mutableStateOf<String?>(null) }
     var streamChoices by remember { mutableStateOf<List<MediaStream>>(emptyList()) }
     var subtitleChoices by remember { mutableStateOf<List<SubtitleTrack>>(emptyList()) }
     var sourceTitle by remember { mutableStateOf("") }
@@ -128,15 +129,18 @@ fun KmPlayApp() {
                         Text("‹  Voltar", color = Color.White, modifier = Modifier.clickable { playbackUrl = null }.padding(8.dp))
                         Text(playbackTitle, color = Color.White, fontWeight = FontWeight.Bold)
                     }
-                    KmMediaPlayer(streamUrl = playbackUrl!!, isAudioOnly = playbackAudioOnly, modifier = Modifier.fillMaxWidth().weight(1f))
+                    KmMediaPlayer(streamUrl = playbackUrl!!, subtitleUrl = playbackSubtitleUrl, isAudioOnly = playbackAudioOnly, modifier = Modifier.fillMaxWidth().weight(1f))
                 }
             } else if (streamChoices.isNotEmpty()) {
                 SourcePickerScreen(sourceTitle, streamChoices, subtitleChoices, onBack = { streamChoices = emptyList() }) { stream, subtitle ->
                     val base = serverUrl.trimEnd('/')
                     val raw = stream.playbackUrl ?: stream.torrentStreamUrl ?: stream.url.orEmpty()
                     val url = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "$base/$raw".replace("$base//", "$base/")
+                    val subRaw = subtitle?.vttUrl.orEmpty()
+                    val subUrl = if (subRaw.isBlank()) null else if (subRaw.startsWith("http")) subRaw else "$base/${subRaw.trimStart('/')}"
                     if (url.startsWith("https://")) {
                         playbackTitle = stream.title
+                        playbackSubtitleUrl = subUrl
                         playbackAudioOnly = false
                         playbackUrl = url
                         streamChoices = emptyList()
@@ -329,6 +333,47 @@ private fun MediaDetailScreen(
                         Text(episode.overview, color = Color(0xFFB8B8C8), maxLines = 2, fontSize = 12.sp)
                     }
                     Text("▶", color = Color.White)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SourcePickerScreen(
+    title: String,
+    streams: List<MediaStream>,
+    subtitles: List<SubtitleTrack>,
+    onBack: () -> Unit,
+    onSelect: (MediaStream, SubtitleTrack?) -> Unit
+) {
+    var selectedSubtitle by remember { mutableStateOf<SubtitleTrack?>(subtitles.firstOrNull { it.lang == "por" } ?: subtitles.firstOrNull { it.lang == "pob" }) }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("‹  Voltar", color = Color.White, modifier = Modifier.clickable { onBack() }.padding(8.dp))
+            Text(title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        }
+        Text("Legendas", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FocusNavItem("Sem legendas", selectedSubtitle == null) { selectedSubtitle = null }
+            subtitles.take(5).forEach { sub ->
+                FocusNavItem(sub.langLabel, selectedSubtitle?.id == sub.id) { selectedSubtitle = sub }
+            }
+        }
+        Text("Fontes disponíveis · preferência 1080p / 720p", color = Color(0xFFB8B8C8), modifier = Modifier.padding(vertical = 12.dp))
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(streams.sortedWith(compareBy<MediaStream>({ if (it.kind == "direct") 0 else 1 }, { when (it.quality.uppercase()) { "1080P" -> 0; "720P" -> 1; else -> 2 } }, { -it.seeders }))) { stream ->
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF191B2A))
+                        .clickable { onSelect(stream, selectedSubtitle) }.focusable().padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stream.title.ifBlank { stream.name }, color = Color.White, fontWeight = FontWeight.Bold)
+                        Text("${stream.addonName} · ${stream.quality} · ${stream.kind}", color = Color(0xFFB8B8C8), fontSize = 12.sp)
+                        if (stream.seeders > 0) Text("${stream.seeders} seeders", color = Color(0xFF8F90A4), fontSize = 11.sp)
+                    }
+                    Text("▶", color = Color(0xFFE35A70), fontSize = 20.sp)
                 }
             }
         }
