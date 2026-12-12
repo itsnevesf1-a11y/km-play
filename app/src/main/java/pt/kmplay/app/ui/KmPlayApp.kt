@@ -227,10 +227,10 @@ fun KmPlayApp() {
                                     playbackAudioOnly = true
                                     playbackSubtitleUrl = null
                                     playbackPositionMs = 0L
-                                    val lyricResult = repository?.lyrics(track)
+                                    playbackUrl = url
+                                    val lyricResult = runCatching { repository?.lyrics(track) }.getOrNull()
                                     syncedLyrics = lyricResult?.synced.orEmpty()
                                     plainLyrics = lyricResult?.plain.orEmpty()
-                                    playbackUrl = url
                                 } else status = "O servidor não forneceu fluxo de áudio direto; falta integrar o fallback YouTube Music."
                             } catch (e: Exception) { status = "Falha ao iniciar música: ${e.message}" }
                         }
