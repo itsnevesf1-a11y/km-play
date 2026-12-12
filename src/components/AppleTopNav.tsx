@@ -59,7 +59,7 @@ export const AppleTopNav: React.FC<AppleTopNavProps> = ({
           onClick={() => onChangeTab('home')}
           className="tv-focusable touch-pressable min-h-[44px] px-2.5 rounded-xl flex items-center gap-2.5 text-left"
         >
-          <span className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#FF3B30] to-[#99111E] text-white flex items-center justify-center font-display font-extrabold text-sm tracking-tight shadow-md">
+          <span className="w-8 h-8 rounded-lg bg-black border border-white/25 text-white rounded-full flex items-center justify-center font-display font-extrabold text-sm tracking-tight shadow-md">
             KM
           </span>
           <span className="font-display font-bold text-lg tracking-tight text-white">
@@ -84,7 +84,7 @@ export const AppleTopNav: React.FC<AppleTopNavProps> = ({
                 onClick={() => onChangeTab(item.id)}
                 className={`tv-focusable touch-pressable min-h-[42px] px-3.5 md:px-4 rounded-xl text-xs md:text-sm font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors ${
                   isActive
-                    ? 'bg-white text-black shadow-md'
+                    ? 'bg-[#7667F5] text-white shadow-[0_8px_24px_rgba(118,103,245,0.32)]'
                     : 'text-zinc-300 hover:text-white hover:bg-white/[0.08]'
                 }`}
               >
@@ -103,7 +103,7 @@ export const AppleTopNav: React.FC<AppleTopNavProps> = ({
             aria-label="Pesquisar"
             className="tv-focusable touch-pressable min-h-[44px] px-3.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.1] text-white text-xs md:text-sm font-medium flex items-center gap-2"
           >
-            <Search className="w-4 h-4 text-[#FF3B30]" />
+            <Search className="w-4 h-4 text-[#9B91FF]" />
             <span className="hidden sm:inline">Pesquisar</span>
           </button>
 
@@ -133,7 +133,7 @@ export const AppleTopNav: React.FC<AppleTopNavProps> = ({
           >
             {inputMode === 'tv' ? (
               <>
-                <Gamepad2 className="w-4 h-4 text-[#FF3B30]" />
+                <Gamepad2 className="w-4 h-4 text-[#9B91FF]" />
                 <span className="hidden xl:inline">Comando TV</span>
               </>
             ) : (
