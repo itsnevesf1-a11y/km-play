@@ -76,7 +76,7 @@
   background: rgba(255, 255, 255, 0.34);
 }
 
-/* Apple TV (tvOS) High-Control Parallax Focus Ring (White + Crimson Red Halo) */
+/* Android TV remote focus ring with violet halo */
 .tv-focusable {
   scroll-margin-top: 96px;
   scroll-margin-bottom: 112px;
