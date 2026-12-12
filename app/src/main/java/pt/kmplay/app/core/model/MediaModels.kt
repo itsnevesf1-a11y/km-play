@@ -136,12 +136,17 @@ data class LyricsResponse(
 )
 data class LyricsLine(val time: Double = 0.0, val text: String = "")
 data class LiveRadioResponse(
-    @SerializedName("channels") val channels: List<LiveChannel> = emptyList()
+    val tv: List<LiveChannel> = emptyList(),
+    val radio: List<LiveChannel> = emptyList()
 )
 data class LiveChannel(
     val id: String = "",
     val name: String,
-    val url: String = "",
-    val logo: String = "",
-    val type: String = "tv"
+    val mode: String = "tv",
+    val streamUrl: String = "",
+    val playbackUrl: String = "",
+    val streamFormat: String = "hls",
+    val logoUrl: String = "",
+    val group: String = "",
+    val priority: Int = 0
 )
