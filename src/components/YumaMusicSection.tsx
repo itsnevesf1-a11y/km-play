@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { apiUrl } from '../lib/api';
 import {
   Search,
   Play,
@@ -135,7 +136,7 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
         title: item.title || '',
         fallbackCover: item.artworkUrl || '',
       });
-      const resp = await fetch(`/api/music/browse/${encodeURIComponent(item.browseId)}?${qs.toString()}`);
+      const resp = await fetch(apiUrl(`/api/music/browse/${encodeURIComponent(item.browseId)}?${qs.toString()}`));
       const data = await resp.json();
       const collectionCover = data.resolvedArtwork || item.artworkUrl || GENERATED_IMAGES.yumaAudio;
       if (data.resolvedArtwork && data.resolvedArtwork !== item.artworkUrl) {
@@ -195,7 +196,7 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
     setBrowsing(null);
     setActiveSubTab('explore');
     try {
-      const resp = await fetch(`/api/music/search?q=${encodeURIComponent(q)}`);
+      const resp = await fetch(apiUrl(`/api/music/search?q=${encodeURIComponent(q)}`));
       const data = await resp.json();
       setSearchResults({
         tracks: data.tracks || [],
