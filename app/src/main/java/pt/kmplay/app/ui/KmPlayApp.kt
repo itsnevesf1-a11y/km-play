@@ -202,8 +202,7 @@ private fun HomeScreen() {
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("KM PLAY ORIGINAL", color = Color(0xFFB7AEFF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Text("O teu próximo mundo
-começa aqui.", color = Color.White, fontSize = 36.sp, lineHeight = 42.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("O teu próximo mundo\ncomeça aqui.", color = Color.White, fontSize = 36.sp, lineHeight = 42.sp, fontWeight = FontWeight.ExtraBold)
                     Text("Filmes  •  Séries  •  Televisão  •  Música", color = Color(0xFFD4D2E5), fontSize = 15.sp)
                     FocusAction("Explorar agora") { }
                 }
