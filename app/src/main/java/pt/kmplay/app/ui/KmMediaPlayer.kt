@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
@@ -24,7 +26,8 @@ fun KmMediaPlayer(
     streamUrl: String,
     subtitleUrl: String? = null,
     isAudioOnly: Boolean = false,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onPositionChanged: (Long) -> Unit = {}
 ) {
     val context = LocalContext.current
     val player = remember(streamUrl, subtitleUrl) {
@@ -41,6 +44,13 @@ fun KmMediaPlayer(
             setMediaItem(itemBuilder.build())
             playWhenReady = true
             prepare()
+        }
+    }
+
+    LaunchedEffect(player) {
+        while (true) {
+            onPositionChanged(player.currentPosition.coerceAtLeast(0L))
+            delay(400)
         }
     }
 
