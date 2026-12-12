@@ -190,9 +190,13 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
         const rawGroups: AddonStreamGroup[] = streamsData.groups || [];
         const groups = rawGroups.map((g) => ({
           ...g,
-          streams: (g.streams || []).filter(
-            (s) => !/\b(2160p|4k|uhd)\b/i.test(`${s.quality} ${s.name} ${s.title} ${s.fileName || ''}`)
-          ),
+          streams: (g.streams || [])
+            .filter((stream) => !/\b(2160p|4k|uhd)\b/i.test([stream.quality, stream.name, stream.title, stream.fileName || ''].join(' ')))
+            .map((stream) => ({
+              ...stream,
+              playbackUrl: stream.playbackUrl ? apiUrl(stream.playbackUrl) : stream.playbackUrl,
+              torrentStreamUrl: stream.torrentStreamUrl ? apiUrl(stream.torrentStreamUrl) : stream.torrentStreamUrl,
+            })),
         }));
         const subs: SubtitleTrack[] = (subsData.subtitles || []).map((sub: SubtitleTrack) => ({ ...sub, vttUrl: apiUrl(sub.vttUrl) }));
         setStreamGroups(groups);
