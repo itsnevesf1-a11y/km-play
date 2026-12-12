@@ -310,7 +310,7 @@ private fun SettingsScreen(
                     Text(addon.name, color = Color.White, fontWeight = FontWeight.Bold)
                     Text(addon.endpoint, color = Color(0xFF9B9BAD), fontSize = 11.sp)
                 }
-                Text("Remover", color = Color(0xFFE17A8B), modifier = Modifier.clickable { onRemoveAddon(addon) }.padding(8.dp))
+                Text("Remover", color = Color(0xFFE17A8B), modifier = Modifier.clickable { onRemoveAddon(addon) }.focusable().padding(8.dp))
             }
         }
         Text(status, color = Color(0xFFB8B8C8))
@@ -327,7 +327,7 @@ private fun CatalogScreen(title: String, entries: List<MediaItem>, busy: Boolean
             items(entries, key = { it.id }) { item ->
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF191B2A))
-                        .clickable { onOpen(item) }.padding(10.dp),
+                        .clickable { onOpen(item) }.focusable().padding(10.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically
                 ) {
                     AsyncImage(model = item.poster, contentDescription = item.name, modifier = Modifier.size(width = 82.dp, height = 116.dp).clip(RoundedCornerShape(9.dp)))
