@@ -107,8 +107,10 @@ fun KmPlayApp() {
         }
     }
 
-    BackHandler(enabled = detail != null || selected != KmSection.HOME || liveTab != "Televisão") {
+    BackHandler(enabled = playbackUrl != null || streamChoices.isNotEmpty() || detail != null || selected != KmSection.HOME || liveTab != "Televisão") {
         when {
+            playbackUrl != null -> { playbackUrl = null; playbackSubtitleUrl = null }
+            streamChoices.isNotEmpty() -> streamChoices = emptyList()
             detail != null -> detail = null
             selected == KmSection.LIVE && liveTab == "Rádio" -> liveTab = "Televisão"
             else -> selected = KmSection.HOME
