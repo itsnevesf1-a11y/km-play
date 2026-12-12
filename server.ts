@@ -1019,7 +1019,7 @@ async function createServer() {
   const app = express();
   const configuredOrigins = (process.env.CORS_ORIGINS || process.env.APP_URL || '')
     .split(',')
-    .map((origin) => origin.trim())
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
     .filter(Boolean);
   const allowedOrigins = new Set([...configuredOrigins, 'https://localhost', 'capacitor://localhost']);
 
