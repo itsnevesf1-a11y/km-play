@@ -68,13 +68,13 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({
         }}
         className="absolute inset-0 w-full h-full object-cover object-center opacity-75 transition-opacity duration-500"
       />
-      <div className="absolute inset-0 bg-gradient-to-t from-[#080507] via-[#080507]/55 to-black/25" />
-      <div className="absolute inset-0 bg-gradient-to-r from-[#080507]/95 via-[#080507]/60 to-transparent" />
+      <div className="absolute inset-0 bg-gradient-to-t from-[#050711] via-[#050711]/65 to-black/20" />
+      <div className="absolute inset-0 bg-gradient-to-r from-[#050711]/95 via-[#050711]/60 to-transparent" />
 
       <div className="relative z-10 w-full max-w-[1600px] mx-auto px-5 md:px-10 py-10 flex flex-col md:flex-row md:items-end justify-between gap-6">
         <div className="max-w-3xl space-y-4">
           <div className="flex flex-wrap items-center gap-3">
-            <p className="text-xs font-mono-nums uppercase tracking-[0.2em] text-[#FF3B30] font-semibold">
+            <p className="text-xs font-mono-nums uppercase tracking-[0.2em] text-[#8B7CFF] font-semibold">
               {badgeText}
             </p>
             {active?.type && (
@@ -136,7 +136,7 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({
                   className="tv-focusable touch-pressable min-h-[48px] px-5 py-2.5 rounded-full bg-white/[0.14] hover:bg-white/[0.22] backdrop-blur-xl border border-white/15 text-white font-semibold text-sm flex items-center gap-2"
                 >
                   {inList ? (
-                    <Check className="w-4 h-4 text-[#FF3B30]" />
+                    <Check className="w-4 h-4 text-[#8B7CFF]" />
                   ) : (
                     <Bookmark className="w-4 h-4" />
                   )}
@@ -178,7 +178,7 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({
                   onClick={() => setIndex(i)}
                   className={`tv-focusable touch-pressable h-2.5 rounded-full transition-all ${
                     i === index
-                      ? 'w-7 bg-[#FF3B30]'
+                      ? 'w-7 bg-[#8B7CFF]'
                       : 'w-2.5 bg-white/35 hover:bg-white/60'
                   }`}
                 />
