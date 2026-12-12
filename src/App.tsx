@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { App as CapacitorApp } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
 import { apiUrl } from './lib/api';
 import {
   Tv,
@@ -210,6 +212,7 @@ export default function App() {
       else if (activeTab === 'radio') setActiveTab('tv');
       else if (activeTab === 'music' && musicBackRef.current?.()) return;
       else if (activeTab !== 'home') setActiveTab('home');
+      else if (Capacitor.isNativePlatform()) void CapacitorApp.exitApp();
     },
   });
 
