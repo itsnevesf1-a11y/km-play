@@ -1483,15 +1483,20 @@ async function createServer() {
   app.post('/api/nuvio/streams', async (req: Request, res: Response) => {
     const type = req.body?.type === 'series' ? 'series' : 'movie';
     const contentId = String(req.body?.id || '').trim();
-    const rawAddons: Array<{ id: string; name: string; endpoint: string }> = Array.isArray(
-      req.body?.addons
-    )
+    const builtInAddons: Array<{ id: string; name: string; endpoint: string }> = [
+      { id: 'hdhub', name: 'HDHub', endpoint: HDHUB_BASE },
+      { id: 'tv-portuguesa', name: 'TV Portuguesa', endpoint: TV_PORTUGUESA_BASE },
+      { id: 'torrentio', name: 'Torrentio', endpoint: TORRENTIO_BASE },
+    ];
+    const requestedAddons: Array<{ id: string; name: string; endpoint: string }> = Array.isArray(req.body?.addons)
       ? req.body.addons
-      : [
-          { id: 'hdhub', name: 'HDHub', endpoint: HDHUB_BASE },
-          { id: 'tv-portuguesa', name: 'TV Portuguesa', endpoint: TV_PORTUGUESA_BASE },
-          { id: 'torrentio', name: 'Torrentio', endpoint: TORRENTIO_BASE },
-        ];
+      : [];
+    const rawAddons = [
+      ...builtInAddons,
+      ...requestedAddons.filter((addon) => addon && typeof addon.id === 'string' &&
+        typeof addon.name === 'string' && typeof addon.endpoint === 'string' &&
+        !builtInAddons.some((builtin) => builtin.id === addon.id)),
+    ];
 
     if (!contentId) {
       res.status(400).json({ error: 'ID em falta' });
