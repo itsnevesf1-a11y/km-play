@@ -6,3 +6,10 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Android / Gradle
+.gradle/
+local.properties
+**/build/
+*.iml
+.idea/
