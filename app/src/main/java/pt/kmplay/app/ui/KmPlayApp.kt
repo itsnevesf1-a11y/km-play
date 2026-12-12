@@ -4,6 +4,10 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,6 +57,14 @@ private data class Shelf(val title: String, val items: List<String>)
 fun KmPlayApp() {
     var selected by remember { mutableStateOf(KmSection.HOME) }
     var liveTab by remember { mutableStateOf("Televisão") }
+
+    BackHandler(enabled = selected != KmSection.HOME || liveTab != "Televisão") {
+        if (selected == KmSection.LIVE && liveTab == "Rádio") {
+            liveTab = "Televisão"
+        } else {
+            selected = KmSection.HOME
+        }
+    }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -114,7 +126,8 @@ private fun TopNavigation(selected: KmSection, onSelect: (KmSection) -> Unit) {
             FocusNavItem(
                 title = section.title,
                 selected = section == selected,
-                onClick = { onSelect(section) }
+                onClick = { onSelect(section) },
+                requestInitialFocus = section == KmSection.HOME
             )
         }
         Spacer(Modifier.weight(1f))
@@ -123,8 +136,17 @@ private fun TopNavigation(selected: KmSection, onSelect: (KmSection) -> Unit) {
 }
 
 @Composable
-private fun FocusNavItem(title: String, selected: Boolean, onClick: () -> Unit) {
+private fun FocusNavItem(
+    title: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    requestInitialFocus: Boolean = false
+) {
     var focused by remember { mutableStateOf(false) }
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(requestInitialFocus) {
+        if (requestInitialFocus) focusRequester.requestFocus()
+    }
     val background by animateColorAsState(
         when {
             focused -> Color(0xFF8A7BFF)
@@ -135,6 +157,7 @@ private fun FocusNavItem(title: String, selected: Boolean, onClick: () -> Unit) 
     )
     Box(
         modifier = Modifier
+            .then(if (requestInitialFocus) Modifier.focusRequester(focusRequester) else Modifier)
             .clip(RoundedCornerShape(30.dp))
             .background(background)
             .border(
