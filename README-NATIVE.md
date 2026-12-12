@@ -29,11 +29,12 @@ A aplicação Android está a ser migrada para **Kotlin + Jetpack Compose**, sem
 - Temporadas e episódios apresentados individualmente e ligados à pesquisa de fontes.
 - Seleção de canais de TV e rádio ligada ao Media3, incluindo resolução dos caminhos relativos de proxy para o domínio HTTPS configurado.
 - Seleção de faixas musicais ligada ao endpoint de resolução e encaminhamento do URL de proxy relativo para o Media3.
+- Consulta LRCLIB ligada ao início da reprodução, com apresentação de letras sincronizadas e realce aproximado pela posição do Media3; letras simples também são apresentadas.
 - Navegação Android Back para fechar leitor, seletor de fontes e detalhe.
 
 ## Trabalho ainda necessário — não considerar concluído
 
-- Fallback de reprodução YouTube Music quando não existe URL de áudio direto, letras sincronizadas e controlos completos de música.
+- Fallback de reprodução YouTube Music quando não existe URL de áudio direto e controlos completos de música.
 - Verificar compatibilidade dos manifests dos addons personalizados e testar a agregação de fontes em execução.
 - Layout final de TV e tablet, foco D-pad em todos os controlos e validação de orientação.
 - Testes de compilação, testes em Android TV/tablet e validação do backend HTTPS público.
