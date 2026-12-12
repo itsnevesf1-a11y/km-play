@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { apiUrl } from '../lib/api';
 import {
   X,
   Play,
@@ -90,9 +91,9 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
     setDetail(null);
     setSelectedEpisode(null);
 
-    fetch(
+    fetch(apiUrl(
       `/api/nuvio/meta?type=${encodeURIComponent(item.type)}&id=${encodeURIComponent(item.imdbId || item.id)}`
-    )
+    ))
       .then((r) => r.json())
       .then((data) => {
         if (!active) return;
@@ -167,7 +168,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
     setActionNotice(null);
 
     Promise.all([
-      fetch('/api/nuvio/streams', {
+      fetch(apiUrl('/api/nuvio/streams'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -180,9 +181,9 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
           })),
         }),
       }).then((r) => r.json()),
-      fetch(
+      fetch(apiUrl(
         `/api/nuvio/subtitles?type=${encodeURIComponent(item.type)}&id=${encodeURIComponent(targetStreamId)}`
-      ).then((r) => r.json()),
+      )).then((r) => r.json()),
     ])
       .then(([streamsData, subsData]) => {
         if (!active) return;
@@ -193,7 +194,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
             (s) => !/\b(2160p|4k|uhd)\b/i.test(`${s.quality} ${s.name} ${s.title} ${s.fileName || ''}`)
           ),
         }));
-        const subs: SubtitleTrack[] = subsData.subtitles || [];
+        const subs: SubtitleTrack[] = (subsData.subtitles || []).map((sub: SubtitleTrack) => ({ ...sub, vttUrl: apiUrl(sub.vttUrl) }));
         setStreamGroups(groups);
         setSubtitles(subs);
 
@@ -328,7 +329,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
       if (candidate.magnetUri && debrid.provider !== 'none' && debrid.token) {
         try {
           setResolvingDebridId(candidate.magnetUri);
-          const resp = await fetch('/api/nuvio/debrid-resolve', {
+          const resp = await fetch(apiUrl('/api/nuvio/debrid-resolve'), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
