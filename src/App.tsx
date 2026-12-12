@@ -228,7 +228,7 @@ export default function App() {
       const data = await resp.json();
       if (!resp.ok) throw new Error(data.error || 'Erro ao carregar TV & Rádio.');
       setTvChannels((data.tv || []).filter((c: LiveChannel) => c.mode === 'tv'));
-      const radioOrder = ['comercial', 'mega hits', 'm80', 'antena 1', 'smooth fm', 'observador'];
+      const radioOrder = ['mega hits', 'comercial', 'm80', 'antena 1', 'smooth fm', 'observador'];
       const orderedRadio = (data.radio || [])
         .filter((c: LiveChannel) => c.mode === 'radio')
         .map((channel: LiveChannel) => ({ channel, key: channel.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase() }))
