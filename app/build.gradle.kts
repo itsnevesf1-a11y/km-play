@@ -16,6 +16,11 @@ android {
         versionName = "1.0.0"
     }
 
+    lint {
+        // Work around an upstream Kotlin UAST incompatibility in the lifecycle lint detector.
+        disable += "NullSafeMutableLiveData"
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true
