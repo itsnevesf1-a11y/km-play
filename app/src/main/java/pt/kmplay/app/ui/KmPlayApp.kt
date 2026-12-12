@@ -154,7 +154,7 @@ fun KmPlayApp() {
 @Composable
 private fun TopNavigation(selected: KmSection, onSelect: (KmSection) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-        Box(Modifier.size(44.dp).clip(RoundedCornerShape(50)).background(Color.Black).border(1.dp, Color.White.copy(.35f), RoundedCornerShape(50)), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(44.dp).clip(RoundedCornerShape(50)).background(Color.Black).border(1.dp, Color.White.copy(alpha = .35f), RoundedCornerShape(50)), contentAlignment = Alignment.Center) {
             Text("KM", color = Color.White, fontWeight = FontWeight.Black)
         }
         KmSection.entries.forEach { section ->
@@ -203,7 +203,7 @@ private fun CatalogScreen(title: String, entries: List<MediaItem>, busy: Boolean
     Column(Modifier.fillMaxSize()) {
         Text(title, color = Color.White, fontSize = 31.sp, fontWeight = FontWeight.ExtraBold)
         Text(if (busy) "A carregar…" else status, color = Color(0xFF9B9BAD), fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp))
-        if (entries.isEmpty() && !busy) Text("Sem conteúdos. Confirma o servidor e tenta novamente.", color = Color.White.copy(.75f))
+        if (entries.isEmpty() && !busy) Text("Sem conteúdos. Confirma o servidor e tenta novamente.", color = Color.White.copy(alpha = .75f))
         LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(entries, key = { it.id }) { item ->
                 Row(
@@ -231,7 +231,7 @@ private fun MediaDetailScreen(item: MediaDetail, onBack: () -> Unit) {
         AsyncImage(model = item.background.ifBlank { item.poster }, contentDescription = item.name, modifier = Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(18.dp)))
         Text(item.name, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold)
         Text(listOfNotNull(item.releaseInfo, item.runtime, item.imdbRating?.let { "IMDb $it" }).joinToString(" · "), color = Color(0xFFB8B8C8))
-        Text(item.description, color = Color.White.copy(.86f))
+        Text(item.description, color = Color.White.copy(alpha = .86f))
         if (item.genres.isNotEmpty()) Text(item.genres.joinToString("  •  "), color = Color(0xFFE17A8B))
         if (item.videos.isNotEmpty()) Text("Temporadas e episódios: ${item.videos.size}", color = Color.White, fontWeight = FontWeight.Bold)
         Text("A seleção de fontes e a reprodução serão ligadas na próxima etapa.", color = Color(0xFFFFC56B))
