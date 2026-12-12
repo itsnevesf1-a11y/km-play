@@ -282,22 +282,11 @@ function radioRank(name: string): number {
     });
 
   if (matches('megahits', 'radiomegahits')) return 0;
-  if (n === 'radiocomercial' || n === 'comercial') return 1;
-  if (n === 'radiorfm' || n === 'rfm') return 2;
-  if (n === 'radiom80' || n === 'm80') return 3;
-  if (matches('observador', 'radioobservador')) return 4;
-  if (matches('smoothfm', 'radiosmoothfm', 'smooth')) return 5;
-  if (n === 'radiocidadefm' || n === 'cidadefm') return 6;
-  if (matches('renascenca', 'radiorenascenca')) return 7;
-  if (n === 'radiortpantena1' || n === 'antena1' || n === 'rtpantena1') return 8;
-  if (matches('tsf', 'radiotsf')) return 9;
-  if (matches('amalia', 'radioamalia')) return 10;
-  if (n === 'radiortpantena3' || n === 'antena3') return 11;
-  if (n.includes('rfmoitentas')) return 12;
-  if (n.includes('rfmdancefloor')) return 13;
-  if (n.includes('comercialrock')) return 14;
-  if (n.includes('batidafm')) return 15;
-  if (n.includes('cidadehiphop')) return 16;
+  if (matches('comercial', 'radiocomercial')) return 1;
+  if (matches('m80', 'radiom80')) return 2;
+  if (matches('antena1', 'rtpantena1', 'radiortpantena1')) return 3;
+  if (matches('smoothfm', 'radiosmoothfm', 'smooth')) return 4;
+  if (matches('observador', 'radioobservador')) return 5;
   return 999;
 }
 
