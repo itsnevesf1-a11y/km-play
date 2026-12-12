@@ -44,15 +44,15 @@ let manifest = fs.readFileSync(manifestFile, 'utf8');
 if (!manifest.includes('android.software.leanback')) {
   manifest = manifest.replace(
     '<application',
-    '    <uses-feature android:name="android.software.leanback" android:required="false" />\\n    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />\\n\\n    <application'
+    '    <uses-feature android:name="android.software.leanback" android:required="false" />\n    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />\n\n    <application'
   );
 }
 if (!manifest.includes('android.intent.category.LEANBACK_LAUNCHER')) {
-  const launcher = /(<intent-filter>[\\s\\S]*?android\\.intent\\.category\\.LAUNCHER[\\s\\S]*?<\\/intent-filter>)/;
+  const launcher = /(<intent-filter>[\s\S]*?android\.intent\.category\.LAUNCHER[\s\S]*?<\/intent-filter>)/;
   if (launcher.test(manifest)) {
     manifest = manifest.replace(
       launcher,
-      '$1\\n            <intent-filter>\\n                <action android:name="android.intent.action.MAIN" />\\n                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />\\n            </intent-filter>'
+      '$1\n            <intent-filter>\n                <action android:name="android.intent.action.MAIN" />\n                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />\n            </intent-filter>'
     );
   } else {
     throw new Error('Não foi encontrado o intent-filter LAUNCHER no AndroidManifest.xml.');
