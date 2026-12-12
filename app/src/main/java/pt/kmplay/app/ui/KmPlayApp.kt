@@ -57,6 +57,9 @@ fun KmPlayApp() {
     var tracks by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
     var detail by remember { mutableStateOf<MediaDetail?>(null) }
     var search by remember { mutableStateOf("") }
+    var playbackUrl by remember { mutableStateOf<String?>(null) }
+    var playbackTitle by remember { mutableStateOf("") }
+    var playbackAudioOnly by remember { mutableStateOf(false) }
 
     val repository = remember(serverUrl) {
         serverUrl.takeIf { it.isNotBlank() }?.let {
@@ -114,7 +117,15 @@ fun KmPlayApp() {
         ) {
             TopNavigation(selected) { selected = it; detail = null }
             Spacer(Modifier.height(20.dp))
-            if (detail != null) {
+            if (playbackUrl != null) {
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("‹  Voltar", color = Color.White, modifier = Modifier.clickable { playbackUrl = null }.padding(8.dp))
+                        Text(playbackTitle, color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                    KmMediaPlayer(streamUrl = playbackUrl!!, isAudioOnly = playbackAudioOnly, modifier = Modifier.fillMaxWidth().weight(1f))
+                }
+            } else if (detail != null) {
                 MediaDetailScreen(detail!!, onBack = { detail = null })
             } else when (selected) {
                 KmSection.HOME -> HomeScreen(status, serverUrl.isNotBlank()) { selected = KmSection.MOVIES }
