@@ -3,6 +3,7 @@ import { Plus, Trash2, CheckCircle2, Puzzle, KeyRound, Play } from 'lucide-react
 import type { DebridConfig } from '../data/defaults';
 import type { StremioAddon } from '../types/media';
 import type { ActiveVideoPlayback } from './VideoPlaybackOverlay';
+import { apiUrl } from '../lib/api';
 
 interface ExtensionsViewProps {
   addons: StremioAddon[];
@@ -38,7 +39,7 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
     setValidating(true);
     setAddonFeedback(null);
     try {
-      const resp = await fetch('/api/nuvio/validate-addon', {
+      const resp = await fetch(apiUrl('/api/nuvio/validate-addon'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: addonUrl.trim() }),
@@ -79,7 +80,7 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
         title: 'Reprodutor Torrent',
         subtitle: 'Magnet Direto · Android TV / Tablet',
         mode: 'video',
-        url: `/api/torrent/stream?magnet=${encodeURIComponent(raw)}`,
+        url: apiUrl(`/api/torrent/stream?magnet=${encodeURIComponent(raw)}`),
         externalUrl: raw,
         isTorrent: true,
       });
@@ -93,7 +94,7 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
         title: 'Reprodutor de Addon / Stream',
         subtitle: 'Stream Direto · Android TV / Tablet',
         mode: 'video',
-        url: `${endpoint}?url=${encodeURIComponent(raw)}`,
+        url: apiUrl(`${endpoint}?url=${encodeURIComponent(raw)}`),
         externalUrl: raw,
       });
     }
