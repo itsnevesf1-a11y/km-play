@@ -7,6 +7,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -336,24 +339,52 @@ private fun SettingsScreen(
 
 @Composable
 private fun CatalogScreen(title: String, entries: List<MediaItem>, busy: Boolean, status: String, onOpen: (MediaItem) -> Unit) {
-    Column(Modifier.fillMaxSize()) {
-        Text(title, color = Color.White, fontSize = 31.sp, fontWeight = FontWeight.ExtraBold)
-        Text(if (busy) "A carregar…" else status, color = Color(0xFF9B9BAD), fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp))
-        if (entries.isEmpty() && !busy) Text("Sem conteúdos. Confirma o servidor e tenta novamente.", color = Color.White.copy(alpha = .75f))
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(entries, key = { it.id }) { item ->
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF191B2A))
-                        .clickable { onOpen(item) }.focusable().padding(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically
-                ) {
-                    AsyncImage(model = item.poster, contentDescription = item.name, modifier = Modifier.size(width = 82.dp, height = 116.dp).clip(RoundedCornerShape(9.dp)))
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text(item.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                        Text(listOfNotNull(item.releaseInfo, item.imdbRating?.let { "IMDb $it" }).joinToString(" · "), color = Color(0xFFB6B6C5), fontSize = 13.sp)
-                        Text(item.description.orEmpty(), color = Color(0xFF999AAA), maxLines = 3, fontSize = 12.sp)
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.SpaceBetween) {
+            Column {
+                Text(title, color = Color.White, fontSize = 31.sp, fontWeight = FontWeight.ExtraBold)
+                Text(if (busy) "A carregar…" else status, color = Color(0xFF9B9BAD), fontSize = 13.sp)
+            }
+            Text("Explorar  ›", color = Color(0xFFE17A8B), fontWeight = FontWeight.SemiBold)
+        }
+        if (entries.isEmpty() && !busy) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("Sem conteúdos. Confirma o servidor e tenta novamente.", color = Color.White.copy(alpha = .75f))
+            }
+        } else {
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                contentPadding = PaddingValues(vertical = 8.dp, horizontal = 4.dp)
+            ) {
+                items(entries, key = { it.id }) { item ->
+                    var focused by remember { mutableStateOf(false) }
+                    Column(
+                        Modifier.width(166.dp)
+                            .onFocusChanged { focused = it.isFocused }
+                            .border(
+                                if (focused) 3.dp else 1.dp,
+                                if (focused) Color(0xFFE35A70) else Color(0xFF303244),
+                                RoundedCornerShape(14.dp)
+                            )
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFF191B2A))
+                            .clickable { onOpen(item) }
+                            .focusable()
+                            .padding(7.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AsyncImage(
+                            model = item.poster,
+                            contentDescription = item.name,
+                            modifier = Modifier.fillMaxWidth().height(226.dp).clip(RoundedCornerShape(9.dp))
+                        )
+                        Text(item.name, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 2, minLines = 2, fontSize = 14.sp)
+                        Text(
+                            listOfNotNull(item.releaseInfo, item.imdbRating?.let { "IMDb $it" }).joinToString(" · "),
+                            color = Color(0xFFB6B6C5), fontSize = 11.sp, maxLines = 1
+                        )
                     }
-                    Text("›", color = Color.White, fontSize = 28.sp)
                 }
             }
         }
