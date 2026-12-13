@@ -60,7 +60,8 @@ function loadYouTubeIframeApi(): Promise<void> {
   return ytApiPromise;
 }
 
-export function useYumaMusicPlayer() {
+export function useYumaMusicPlayer(options?: { onAudioFocusClaim?: () => void }) {
+  const onAudioFocusClaim = options?.onAudioFocusClaim;
   const [queue, setQueue] = useState<MusicTrack[]>([]);
   const [currentTrack, setCurrentTrack] = useState<MusicTrack | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -80,6 +81,8 @@ export function useYumaMusicPlayer() {
   const activeEngineRef = useRef<'audio' | 'youtube' | null>(null);
   const queueRef = useRef<MusicTrack[]>([]);
   const currentTrackRef = useRef<MusicTrack | null>(null);
+  const playSessionRef = useRef(0);
+  const stoppedRef = useRef(false);
 
   useEffect(() => {
     queueRef.current = queue;
@@ -104,10 +107,16 @@ export function useYumaMusicPlayer() {
     }
   }, []);
 
-  // Non-destructive pause: preserves active engine and loaded source so user can resume on any tab
+  // Strict audio preemption: stops/pauses any loaded OR in-flight buffering music track immediately
   const stopAll = useCallback(() => {
-    if (audioRef.current && !audioRef.current.paused) {
-      audioRef.current.pause();
+    playSessionRef.current += 1;
+    stoppedRef.current = true;
+    if (audioRef.current) {
+      try {
+        audioRef.current.pause();
+      } catch {
+        // ignore
+      }
     }
     if (ytPlayerRef.current) {
       try {
@@ -120,11 +129,12 @@ export function useYumaMusicPlayer() {
     setIsBuffering(false);
   }, []);
 
-  const playTrackRef = useRef<(track: MusicTrack, list?: MusicTrack[]) => void>(() => {});
+  const playTrackRef = useRef<(track: MusicTrack, list?: MusicTrack[], openFullscreen?: boolean) => void>(() => {});
 
   const startYouTubePlayer = useCallback(
-    async (videoId: string) => {
+    async (videoId: string, sessionId: number) => {
       await loadYouTubeIframeApi();
+      if (playSessionRef.current !== sessionId || stoppedRef.current) return;
       if (!ytHostRef.current || !window.YT?.Player) {
         setIsBuffering(false);
         setPlayError('Leitor YouTube Music indisponível.');
@@ -158,6 +168,10 @@ export function useYumaMusicPlayer() {
         },
         events: {
           onReady: (e) => {
+            if (stoppedRef.current) {
+              e.target.pauseVideo();
+              return;
+            }
             e.target.setVolume(Math.round(volume * 100));
             e.target.playVideo();
           },
@@ -165,6 +179,10 @@ export function useYumaMusicPlayer() {
             if (!window.YT) return;
             const st = e.data;
             if (st === window.YT.PlayerState.PLAYING) {
+              if (stoppedRef.current) {
+                ytPlayerRef.current?.pauseVideo();
+                return;
+              }
               setIsPlaying(true);
               setIsBuffering(false);
               setPlayError(null);
@@ -174,7 +192,7 @@ export function useYumaMusicPlayer() {
               setIsPlaying(false);
               setIsBuffering(false);
             } else if (st === window.YT.PlayerState.BUFFERING) {
-              setIsBuffering(true);
+              if (!stoppedRef.current) setIsBuffering(true);
             } else if (st === window.YT.PlayerState.ENDED) {
               setIsPlaying(false);
               const q = queueRef.current;
@@ -199,7 +217,16 @@ export function useYumaMusicPlayer() {
   );
 
   const playTrack = useCallback(
-    async (track: MusicTrack, sourceList?: MusicTrack[]) => {
+    async (track: MusicTrack, sourceList?: MusicTrack[], openFullscreen = false) => {
+      onAudioFocusClaim?.();
+      playSessionRef.current += 1;
+      const sessionId = playSessionRef.current;
+      stoppedRef.current = false;
+
+      if (openFullscreen) {
+        setNowPlayingOpen(true);
+      }
+
       if (sourceList && sourceList.length > 0) {
         setQueue(sourceList);
       } else {
@@ -236,7 +263,9 @@ export function useYumaMusicPlayer() {
           artist: track.artist,
         });
         const resp = await fetch(`/api/music/stream?${sParams.toString()}`);
+        if (playSessionRef.current !== sessionId || stoppedRef.current) return;
         const data = await resp.json();
+        if (playSessionRef.current !== sessionId || stoppedRef.current) return;
         if (!resp.ok) {
           throw new Error(data.error || 'Falha ao obter faixa.');
         }
@@ -251,22 +280,28 @@ export function useYumaMusicPlayer() {
           audio.volume = volume;
           try {
             await audio.play();
+            if (playSessionRef.current !== sessionId || stoppedRef.current) {
+              audio.pause();
+              return;
+            }
             setIsPlaying(true);
             setIsBuffering(false);
             return;
           } catch {
+            if (playSessionRef.current !== sessionId || stoppedRef.current) return;
             // Fallback seamlessly to full-song YouTube Player
           }
         }
 
         const vid = data.youtubeVideoId || track.videoId;
-        await startYouTubePlayer(vid);
+        await startYouTubePlayer(vid, sessionId);
       } catch (err) {
+        if (playSessionRef.current !== sessionId || stoppedRef.current) return;
         setIsBuffering(false);
         setPlayError((err as Error).message || 'Não foi possível reproduzir esta música.');
       }
     },
-    [stopEngines, volume, startYouTubePlayer]
+    [stopEngines, volume, startYouTubePlayer, onAudioFocusClaim]
   );
 
   useEffect(() => {
@@ -302,9 +337,17 @@ export function useYumaMusicPlayer() {
   const togglePlayPause = useCallback(() => {
     if (activeEngineRef.current === 'audio' && audioRef.current && audioRef.current.src) {
       if (audioRef.current.paused) {
+        onAudioFocusClaim?.();
+        stoppedRef.current = false;
         audioRef.current
           .play()
-          .then(() => setIsPlaying(true))
+          .then(() => {
+            if (stoppedRef.current) {
+              audioRef.current?.pause();
+              return;
+            }
+            setIsPlaying(true);
+          })
           .catch(() => {
             if (currentTrackRef.current) {
               playTrackRef.current(currentTrackRef.current, queueRef.current);
@@ -321,6 +364,8 @@ export function useYumaMusicPlayer() {
         ytPlayerRef.current.pauseVideo();
         setIsPlaying(false);
       } else {
+        onAudioFocusClaim?.();
+        stoppedRef.current = false;
         ytPlayerRef.current.playVideo();
         setIsPlaying(true);
       }
@@ -329,7 +374,7 @@ export function useYumaMusicPlayer() {
     if (currentTrackRef.current) {
       playTrackRef.current(currentTrackRef.current, queueRef.current);
     }
-  }, [isPlaying]);
+  }, [isPlaying, onAudioFocusClaim]);
 
   const seekTo = useCallback((sec: number) => {
     setCurrentTime(sec);
@@ -345,10 +390,24 @@ export function useYumaMusicPlayer() {
       if (!queue.length || !currentTrack) return;
       const idx = queue.findIndex((t) => t.id === currentTrack.id);
       const nextIdx = (idx + delta + queue.length) % queue.length;
-      playTrack(queue[nextIdx], queue);
+      playTrack(queue[nextIdx], queue, false);
     },
     [queue, currentTrack, playTrack]
   );
+
+  const handleAudioError = useCallback(() => {
+    if (stoppedRef.current || activeEngineRef.current !== 'audio') return;
+    const cur = currentTrackRef.current;
+    if (cur?.videoId) {
+      setIsBuffering(true);
+      setPlayError(null);
+      void startYouTubePlayer(cur.videoId, playSessionRef.current);
+      return;
+    }
+    setIsPlaying(false);
+    setIsBuffering(false);
+    setPlayError('Não foi possível reproduzir o áudio desta faixa.');
+  }, [startYouTubePlayer]);
 
   return {
     audioRef,
@@ -372,6 +431,7 @@ export function useYumaMusicPlayer() {
     seekTo,
     stepTrack,
     stopAll,
+    handleAudioError,
     setCurrentTime,
     setDuration,
     setIsPlaying,

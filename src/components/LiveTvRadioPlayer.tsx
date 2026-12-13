@@ -15,22 +15,26 @@ import {
   Radio,
   Minus,
   Plus,
+  ExternalLink,
+  Smartphone,
 } from 'lucide-react';
 import { GENERATED_IMAGES } from '../data/defaults';
-import type { InputMode, LiveChannel } from '../types/media';
+import type { LiveChannel } from '../types/media';
 
 interface LiveTvRadioPlayerProps {
   mode: 'tv' | 'radio';
   channels: LiveChannel[];
   initialChannelId?: string | null;
+  onClearInitialChannel?: () => void;
   loading: boolean;
   error: string | null;
   onRefresh: () => void;
   onRemoveBrokenChannel?: (id: string) => void;
   favoriteIds: string[];
   onToggleFavorite: (id: string) => void;
-  inputMode: InputMode;
   onAudioFocusClaim?: () => void;
+  suspended?: boolean;
+  pauseSignalNonce?: number;
 }
 
 function hexToBase64Url(hex: string): string {
@@ -50,14 +54,16 @@ export const LiveTvRadioPlayer: React.FC<LiveTvRadioPlayerProps> = ({
   mode,
   channels,
   initialChannelId,
+  onClearInitialChannel,
   loading,
   error,
   onRefresh,
   onRemoveBrokenChannel,
   favoriteIds,
   onToggleFavorite,
-  inputMode,
   onAudioFocusClaim,
+  suspended = false,
+  pauseSignalNonce = 0,
 }) => {
   const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [selectedChannel, setSelectedChannel] = useState<LiveChannel | null>(null);
@@ -65,14 +71,16 @@ export const LiveTvRadioPlayer: React.FC<LiveTvRadioPlayerProps> = ({
   const [isBuffering, setIsBuffering] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [volume, setVolume] = useState(0.9);
-  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [streamError, setStreamError] = useState<string | null>(null);
   const [retryToken, setRetryToken] = useState(0);
+  const [brokenLogos, setBrokenLogos] = useState<Record<string, boolean>>({});
 
   const stageRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const hlsRef = useRef<Hls | null>(null);
   const dashRef = useRef<dashjs.MediaPlayerClass | null>(null);
+  const lastConsumedInitialRef = useRef<string | null>(null);
 
   const strictChannels = useMemo(
     () => channels.filter((c) => c.mode === mode),
@@ -84,23 +92,37 @@ export const LiveTvRadioPlayer: React.FC<LiveTvRadioPlayerProps> = ({
     return strictChannels.filter((c) => favoriteIds.includes(c.id));
   }, [strictChannels, onlyFavorites, favoriteIds]);
 
+  // Apply explicit initialChannelId once without ever snapping back when switching channels
   useEffect(() => {
-    if (initialChannelId) {
+    if (initialChannelId && initialChannelId !== lastConsumedInitialRef.current) {
       const target = strictChannels.find((c) => c.id === initialChannelId);
       if (target) {
+        lastConsumedInitialRef.current = initialChannelId;
         setSelectedChannel(target);
+        onClearInitialChannel?.();
         return;
       }
     }
-    if (!selectedChannel || selectedChannel.mode !== mode || !strictChannels.some((c) => c.id === selectedChannel.id)) {
-      const first = strictChannels[0] || null;
-      setSelectedChannel(first);
+    if (!initialChannelId) {
+      lastConsumedInitialRef.current = null;
     }
-  }, [mode, strictChannels, initialChannelId, selectedChannel]);
+
+    setSelectedChannel((prev) => {
+      if (prev && prev.mode === mode) {
+        const refreshed = strictChannels.find((c) => c.id === prev.id);
+        if (refreshed) return refreshed;
+      }
+      return strictChannels[0] || null;
+    });
+  }, [mode, strictChannels, initialChannelId, onClearInitialChannel]);
 
   const cleanupEngines = () => {
     if (hlsRef.current) {
-      hlsRef.current.destroy();
+      try {
+        hlsRef.current.destroy();
+      } catch {
+        // ignore
+      }
       hlsRef.current = null;
     }
     if (dashRef.current) {
@@ -123,129 +145,240 @@ export const LiveTvRadioPlayer: React.FC<LiveTvRadioPlayerProps> = ({
     }
   };
 
-  const handleDeadChannel = (ch: LiveChannel) => {
+  // Pause live playback immediately if another audio source (music, video, etc.) claims focus
+  useEffect(() => {
+    if (pauseSignalNonce > 0) {
+      if (videoRef.current && !videoRef.current.paused) videoRef.current.pause();
+      if (audioRef.current && !audioRef.current.paused) audioRef.current.pause();
+      setIsPlaying(false);
+      setIsBuffering(false);
+    }
+  }, [pauseSignalNonce]);
+
+  const reportStreamFailure = (message: string) => {
     setIsBuffering(false);
     setIsPlaying(false);
-    setStatusNotice(`"${ch.name}" não está a responder e foi removido da lista.`);
-    onRemoveBrokenChannel?.(ch.id);
-    const remaining = strictChannels.filter((c) => c.id !== ch.id);
-    setSelectedChannel(remaining[0] || null);
+    setStreamError(message);
   };
 
   useEffect(() => {
+    if (suspended) {
+      cleanupEngines();
+      setIsBuffering(false);
+      setIsPlaying(false);
+      return;
+    }
+
     if (!selectedChannel || selectedChannel.mode !== mode) return;
+    let disposed = false;
+
     onAudioFocusClaim?.();
+    setStreamError(null);
     setIsBuffering(true);
     setIsPlaying(false);
     cleanupEngines();
 
     const ch = selectedChannel;
 
-    if (ch.streamFormat === 'audio') {
-      const audio = audioRef.current;
-      if (!audio) return;
-      audio.src = ch.playbackUrl;
-      audio.volume = volume;
-      audio.muted = isMuted;
-
-      const onError = () => handleDeadChannel(ch);
-      audio.addEventListener('error', onError, { once: true });
-
-      audio
-        .play()
-        .then(() => {
-          setIsPlaying(true);
-          setIsBuffering(false);
-        })
-        .catch(() => {
-          setIsBuffering(false);
-        });
-
-      return () => {
-        audio.removeEventListener('error', onError);
-        cleanupEngines();
-      };
-    }
-
-    if (ch.streamFormat === 'dash') {
-      const video = videoRef.current;
-      if (!video) return;
+    const attemptPlay = async (el: HTMLMediaElement, allowMutedFallback: boolean) => {
       try {
-        const player = dashjs.MediaPlayer().create();
-        dashRef.current = player;
-        if (ch.clearKey) {
-          player.setProtectionData({
-            'org.w3.clearkey': {
-              clearkeys: {
-                [hexToBase64Url(ch.clearKey.kid)]: hexToBase64Url(ch.clearKey.key),
-              },
-            },
-          });
-        }
-        player.on(dashjs.MediaPlayer.events.ERROR, () => {
-          handleDeadChannel(ch);
-        });
-        player.on(dashjs.MediaPlayer.events.PLAYBACK_STARTED, () => {
-          setIsPlaying(true);
-          setIsBuffering(false);
-        });
-        player.initialize(video, ch.playbackUrl, true);
-        video.volume = volume;
-        video.muted = isMuted;
+        await el.play();
+        if (disposed) return;
+        setIsPlaying(true);
+        setIsBuffering(false);
+        setStreamError(null);
       } catch {
-        handleDeadChannel(ch);
-      }
-      return () => cleanupEngines();
-    }
-
-    // HLS (.m3u8)
-    const mediaEl = mode === 'radio' ? audioRef.current : videoRef.current;
-    if (!mediaEl) return;
-    mediaEl.volume = volume;
-    mediaEl.muted = isMuted;
-
-    if (Hls.isSupported()) {
-      const hls = new Hls({
-        enableWorker: true,
-        lowLatencyMode: true,
-        backBufferLength: 30,
-      });
-      hlsRef.current = hls;
-      hls.loadSource(ch.playbackUrl);
-      hls.attachMedia(mediaEl);
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        mediaEl
-          .play()
-          .then(() => {
+        if (disposed) return;
+        if (allowMutedFallback && !el.muted) {
+          try {
+            el.muted = true;
+            setIsMuted(true);
+            await el.play();
+            if (disposed) return;
             setIsPlaying(true);
             setIsBuffering(false);
-          })
-          .catch(() => {
-            setIsBuffering(false);
-          });
-      });
-      hls.on(Hls.Events.ERROR, (_evt, data) => {
-        if (data.fatal) {
-          handleDeadChannel(ch);
+            setStreamError(null);
+            return;
+          } catch {
+            // Fall through to paused ready state
+          }
         }
-      });
-    } else if (mediaEl.canPlayType('application/vnd.apple.mpegurl')) {
-      mediaEl.src = ch.playbackUrl;
-      mediaEl
-        .play()
-        .then(() => {
-          setIsPlaying(true);
-          setIsBuffering(false);
-        })
-        .catch(() => setIsBuffering(false));
-    } else {
-      handleDeadChannel(ch);
-    }
+        setIsPlaying(false);
+        setIsBuffering(false);
+      }
+    };
+
+    const startPlayback = (
+      targetUrl: string,
+      targetFormat: 'hls' | 'dash' | 'audio',
+      directFallbackUrl?: string
+    ) => {
+      if (disposed) return;
+      cleanupEngines();
+      let recoveredNetwork = false;
+      let recoveredMedia = false;
+      let triedDirectFallback = false;
+
+      const tryDirectOrFail = (failMessage: string) => {
+        if (
+          !triedDirectFallback &&
+          directFallbackUrl &&
+          directFallbackUrl !== targetUrl
+        ) {
+          triedDirectFallback = true;
+          startStreamEngine(directFallbackUrl, targetFormat);
+          return;
+        }
+        reportStreamFailure(failMessage);
+      };
+
+      const startStreamEngine = (srcUrl: string, fmt: 'hls' | 'dash' | 'audio') => {
+        if (disposed) return;
+        cleanupEngines();
+
+        if (fmt === 'audio') {
+          const audio = audioRef.current;
+          if (!audio) return;
+          audio.src = srcUrl;
+          audio.volume = volume;
+          audio.muted = isMuted;
+
+          const onError = () => {
+            if (!disposed) {
+              tryDirectOrFail(`"${ch.name}" está temporariamente indisponível neste stream.`);
+            }
+          };
+          const onCanPlay = () => {
+            if (!disposed) setIsBuffering(false);
+          };
+          audio.addEventListener('error', onError, { once: true });
+          audio.addEventListener('canplay', onCanPlay);
+
+          void attemptPlay(audio, false);
+          return;
+        }
+
+        if (fmt === 'dash') {
+          const video = videoRef.current;
+          if (!video) return;
+          try {
+            const player = dashjs.MediaPlayer().create();
+            dashRef.current = player;
+            if (ch.clearKey) {
+              player.setProtectionData({
+                'org.w3.clearkey': {
+                  clearkeys: {
+                    [hexToBase64Url(ch.clearKey.kid)]: hexToBase64Url(ch.clearKey.key),
+                  },
+                },
+              });
+            }
+            player.on(dashjs.MediaPlayer.events.ERROR, (evt: unknown) => {
+              if (disposed) return;
+              const errObj = evt as { error?: { code?: number; message?: string } | string };
+              const code = typeof errObj?.error === 'object' ? errObj.error?.code : undefined;
+              if (code === undefined || [10, 11, 20, 25, 27, 28, 29, 31, 32, 33, 34, 35].includes(code)) {
+                tryDirectOrFail(`A emissão DASH de "${ch.name}" falhou ao carregar.`);
+              }
+            });
+            player.on(dashjs.MediaPlayer.events.PLAYBACK_STARTED, () => {
+              if (disposed) return;
+              setIsPlaying(true);
+              setIsBuffering(false);
+              setStreamError(null);
+            });
+            player.initialize(video, srcUrl, true);
+            video.volume = volume;
+            video.muted = isMuted;
+          } catch {
+            if (!disposed) {
+              tryDirectOrFail(`Não foi possível iniciar "${ch.name}".`);
+            }
+          }
+          return;
+        }
+
+        // HLS (.m3u8)
+        const mediaEl = mode === 'radio' ? audioRef.current : videoRef.current;
+        if (!mediaEl) return;
+        mediaEl.volume = volume;
+        mediaEl.muted = isMuted;
+
+        if (Hls.isSupported()) {
+          const hls = new Hls({
+            enableWorker: true,
+            lowLatencyMode: false,
+            backBufferLength: 30,
+            maxBufferLength: 24,
+            liveSyncDurationCount: 3,
+          });
+          hlsRef.current = hls;
+          hls.loadSource(srcUrl);
+          hls.attachMedia(mediaEl);
+          hls.on(Hls.Events.MANIFEST_PARSED, () => {
+            if (disposed) return;
+            void attemptPlay(mediaEl, mode === 'tv');
+          });
+          hls.on(Hls.Events.ERROR, (_evt, data) => {
+            if (disposed || !data.fatal) return;
+            if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !recoveredNetwork) {
+              recoveredNetwork = true;
+              hls.startLoad();
+              return;
+            }
+            if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !recoveredMedia) {
+              recoveredMedia = true;
+              hls.recoverMediaError();
+              return;
+            }
+            recoveredNetwork = false;
+            recoveredMedia = false;
+            tryDirectOrFail(`"${ch.name}" não respondeu neste momento.`);
+          });
+        } else if (mediaEl.canPlayType('application/vnd.apple.mpegurl')) {
+          mediaEl.src = srcUrl;
+          void attemptPlay(mediaEl, mode === 'tv');
+        } else {
+          reportStreamFailure(`Formato HLS não suportado para "${ch.name}".`);
+        }
+      };
+
+      startStreamEngine(targetUrl, targetFormat);
+    };
+
+    const tuneChannel = async () => {
+      if (mode === 'tv' && ch.id) {
+        try {
+          const resp = await fetch(`/api/tv/resolve?id=${encodeURIComponent(ch.id)}`);
+          if (!disposed && resp.ok) {
+            const fresh = (await resp.json()) as {
+              playbackUrl?: string;
+              streamUrl?: string;
+              streamFormat?: 'hls' | 'dash';
+            };
+            if (fresh.playbackUrl) {
+              startPlayback(
+                fresh.playbackUrl,
+                fresh.streamFormat || ch.streamFormat,
+                fresh.streamUrl || ch.streamUrl
+              );
+              return;
+            }
+          }
+        } catch {
+          // Fall back cleanly to existing channel URL
+        }
+      }
+      startPlayback(ch.playbackUrl, ch.streamFormat, ch.streamUrl);
+    };
+
+    void tuneChannel();
 
     return () => {
+      disposed = true;
       cleanupEngines();
     };
-  }, [selectedChannel, mode, retryToken]);
+  }, [selectedChannel?.id, selectedChannel?.playbackUrl, mode, retryToken, suspended]);
 
   useEffect(() => {
     if (videoRef.current) {
@@ -265,6 +398,7 @@ export const LiveTvRadioPlayer: React.FC<LiveTvRadioPlayerProps> = ({
         : videoRef.current;
     if (!el) return;
     if (el.paused) {
+      onAudioFocusClaim?.();
       el.play()
         .then(() => {
           setIsPlaying(true);
@@ -306,8 +440,8 @@ export const LiveTvRadioPlayer: React.FC<LiveTvRadioPlayerProps> = ({
           </h1>
           <p className="text-sm text-zinc-400 mt-1">
             {mode === 'tv'
-              ? 'CNN Portugal em 1.º lugar · Apenas canais verificados com reprodução ativa'
-              : 'Mega Hits em 1.º lugar · Apenas estações verificadas com áudio funcional'}
+              ? 'Addon TVs de Portugal · Lista oficial de canais em direto'
+              : 'Mega Hits em 1.º lugar · Estações em direto'}
           </p>
         </div>
 
@@ -331,23 +465,10 @@ export const LiveTvRadioPlayer: React.FC<LiveTvRadioPlayerProps> = ({
             className="tv-focusable touch-pressable min-h-[44px] px-4 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.1] text-zinc-200 hover:text-white text-sm font-medium flex items-center gap-2 whitespace-nowrap"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-            <span>Verificar Canais</span>
+            <span>Atualizar Lista</span>
           </button>
         </div>
       </div>
-
-      {statusNotice && (
-        <div className="px-4 py-3 rounded-xl bg-white/[0.07] border border-white/[0.12] text-xs md:text-sm text-zinc-200 flex items-center justify-between gap-4">
-          <span>{statusNotice}</span>
-          <button
-            type="button"
-            onClick={() => setStatusNotice(null)}
-            className="tv-focusable min-h-[36px] px-3 rounded-lg bg-white/10 text-xs font-semibold text-white"
-          >
-            OK
-          </button>
-        </div>
-      )}
 
       {error && (
         <div className="p-4 rounded-xl bg-red-950/40 border border-red-500/30 text-sm text-red-200 flex items-center justify-between gap-4">
@@ -410,12 +531,57 @@ export const LiveTvRadioPlayer: React.FC<LiveTvRadioPlayerProps> = ({
               </div>
             )}
 
-            {isBuffering && (
+            {isBuffering && !streamError && (
               <div className="absolute inset-0 bg-black/55 flex flex-col items-center justify-center gap-3 pointer-events-none">
                 <div className="w-10 h-10 rounded-full border-2 border-white/20 border-t-[#FF3B30] animate-spin" />
                 <p className="text-sm text-zinc-200 font-medium">
                   A sintonizar {selectedChannel?.name}...
                 </p>
+              </div>
+            )}
+
+            {streamError && (
+              <div className="absolute inset-0 bg-black/85 backdrop-blur-sm flex flex-col items-center justify-center p-6 text-center gap-4 z-20">
+                <p className="text-sm md:text-base font-semibold text-white max-w-md">
+                  {streamError}
+                </p>
+                <div data-tv-row="true" className="flex flex-wrap items-center justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setRetryToken((t) => t + 1)}
+                    className="tv-focusable touch-pressable min-h-[44px] px-5 rounded-full bg-white text-black text-sm font-bold flex items-center gap-2"
+                  >
+                    <RefreshCw className="w-4 h-4" />
+                    <span>Tentar Novamente</span>
+                  </button>
+                  {mode === 'tv' && selectedChannel?.streamUrl && (
+                    <>
+                      <a
+                        href={`intent:${selectedChannel.streamUrl}#Intent;action=android.intent.action.VIEW;type=video/*;end`}
+                        className="tv-focusable touch-pressable min-h-[44px] px-4 rounded-full bg-[#FF3B30] text-white text-sm font-bold flex items-center gap-2"
+                      >
+                        <Smartphone className="w-4 h-4" />
+                        <span>Leitor Android TV</span>
+                      </a>
+                      <a
+                        href={`vlc://${selectedChannel.streamUrl.replace(/^https?:\/\//i, '')}`}
+                        className="tv-focusable touch-pressable min-h-[44px] px-4 rounded-full bg-white/[0.12] text-white text-sm font-semibold flex items-center gap-2"
+                      >
+                        <ExternalLink className="w-4 h-4" />
+                        <span>VLC</span>
+                      </a>
+                    </>
+                  )}
+                  {list.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => stepChannel(1)}
+                      className="tv-focusable touch-pressable min-h-[44px] px-5 rounded-full bg-white/[0.12] text-white text-sm font-semibold"
+                    >
+                      {mode === 'tv' ? 'Canal Seguinte' : 'Rádio Seguinte'}
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -439,7 +605,7 @@ export const LiveTvRadioPlayer: React.FC<LiveTvRadioPlayerProps> = ({
                 className="tv-focusable touch-pressable min-h-[48px] min-w-[48px] px-3.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-white flex items-center justify-center gap-2 text-sm font-medium"
               >
                 <SkipBack className="w-5 h-5" />
-                {inputMode === 'tablet' && <span>Anterior</span>}
+                <span className="hidden sm:inline">Anterior</span>
               </button>
 
               <button
@@ -458,7 +624,7 @@ export const LiveTvRadioPlayer: React.FC<LiveTvRadioPlayerProps> = ({
                 onClick={() => stepChannel(1)}
                 className="tv-focusable touch-pressable min-h-[48px] min-w-[48px] px-3.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-white flex items-center justify-center gap-2 text-sm font-medium"
               >
-                {inputMode === 'tablet' && <span>Seguinte</span>}
+                <span className="hidden sm:inline">Seguinte</span>
                 <SkipForward className="w-5 h-5" />
               </button>
             </div>
@@ -575,11 +741,12 @@ export const LiveTvRadioPlayer: React.FC<LiveTvRadioPlayerProps> = ({
                       </span>
 
                       <div className="w-12 h-9 rounded-lg bg-zinc-900 border border-white/[0.1] p-1 flex items-center justify-center shrink-0 overflow-hidden">
-                        {ch.logoUrl ? (
+                        {ch.logoUrl && !brokenLogos[ch.id] ? (
                           <img
                             src={ch.logoUrl}
                             alt={ch.name}
                             referrerPolicy="no-referrer"
+                            onError={() => setBrokenLogos((prev) => ({ ...prev, [ch.id]: true }))}
                             className="w-full h-full object-contain"
                           />
                         ) : mode === 'tv' ? (
@@ -592,11 +759,7 @@ export const LiveTvRadioPlayer: React.FC<LiveTvRadioPlayerProps> = ({
                       <div className="min-w-0 flex-1">
                         <p className="text-sm font-semibold text-white truncate">{ch.name}</p>
                         <p className="text-xs text-zinc-400 truncate font-mono-nums">
-                          {idx === 0
-                            ? mode === 'tv'
-                              ? '1.º Lugar · Destaque TV'
-                              : '1.º Lugar · Destaque Rádio'
-                            : ch.group}
+                          {ch.group}
                           {' · '}
                           {ch.streamFormat.toUpperCase()}
                         </p>

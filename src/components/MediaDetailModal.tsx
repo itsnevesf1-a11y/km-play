@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { GENERATED_IMAGES } from '../data/defaults';
 import type { DebridConfig } from '../data/defaults';
+import { rankSubtitlesForStream } from '../utils/subtitleMatch';
 import type {
   AddonStreamGroup,
   EpisodeItem,
@@ -127,6 +128,9 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
     return baseId;
   }, [detail, item, selectedEpisode]);
 
+  const streamHintFor = (c: StreamCandidate) =>
+    `${c.fileName || ''} ${c.title || ''} ${c.name || ''} ${c.quality || ''}`.trim();
+
   const buildFallbackQueue = (
     candidates: StreamCandidate[],
     exclude: StreamCandidate
@@ -139,7 +143,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
             (c.kind === 'embed' && c.externalUrl) ||
             (c.kind === 'torrent' && c.torrentStreamUrl))
       )
-      .slice(0, 5)
+      .slice(0, 15)
       .map((c) => ({
         label: `${c.addonName} (${c.quality})`,
         mode: (c.kind === 'embed' ? 'embed' : 'video') as 'video' | 'embed',
@@ -150,10 +154,13 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
               ? c.externalUrl
               : c.torrentStreamUrl) || '',
         externalUrl: c.kind === 'direct' ? c.url : c.externalUrl || c.magnetUri,
+        streamFormat: c.kind === 'direct' ? c.streamFormat : undefined,
+        isTorrent: c.kind === 'torrent',
+        matchHint: streamHintFor(c),
       }));
   };
 
-  // Fetch Streams (HDHub #1 -> TV Portuguesa #2 -> Torrentio #3 -> Custom) & OpenSubtitles v3 (PT-PT/PT-BR first)
+  // Fetch Streams (Torrentio #1 -> HDHub #2 -> TV Portuguesa #3 -> Custom) & OpenSubtitles v3 (PT-PT/PT-BR first)
   useEffect(() => {
     if (!targetStreamId) return;
     if (item.type === 'series' && !selectedEpisode && loadingMeta) return;
@@ -187,12 +194,23 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
       .then(([streamsData, subsData]) => {
         if (!active) return;
         const rawGroups: AddonStreamGroup[] = streamsData.groups || [];
-        const groups = rawGroups.map((g) => ({
-          ...g,
-          streams: (g.streams || []).filter(
-            (s) => !/\b(2160p|4k|uhd)\b/i.test(`${s.quality} ${s.name} ${s.title} ${s.fileName || ''}`)
-          ),
-        }));
+        const addonOrder = (id: string) =>
+          id === 'plavio' ? 0 : id === 'torrentio' ? 1 : id === 'hdhub' ? 2 : id === 'tv-portuguesa' ? 3 : 4;
+        const groups = [...rawGroups]
+          .sort((a, b) => addonOrder(a.addonId) - addonOrder(b.addonId))
+          .map((g) => ({
+            ...g,
+            streams: (g.streams || [])
+              .filter(
+                (s) => !/\b(2160p|4k|uhd)\b/i.test(`${s.quality} ${s.name} ${s.title} ${s.fileName || ''}`)
+              )
+              .sort((a, b) => {
+                if (a.kind === 'torrent' && b.kind === 'torrent') {
+                  return (b.seeders || 0) - (a.seeders || 0);
+                }
+                return 0;
+              }),
+          }));
         const subs: SubtitleTrack[] = subsData.subtitles || [];
         setStreamGroups(groups);
         setSubtitles(subs);
@@ -225,6 +243,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
   }, [detail, selectedSeason]);
 
   const allStreams = useMemo(() => {
+    // Strictly preserve addon priority order (1st Plavio -> 2nd Torrentio [seeds desc] -> 3rd HDHub -> 4th TV Portuguesa -> Custom)
     return streamGroups.flatMap((g) => g.streams);
   }, [streamGroups]);
 
@@ -239,39 +258,14 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
     epOverride?: EpisodeItem | null
   ) => {
     const ep = epOverride !== undefined ? epOverride : selectedEpisode;
-    const epSubtitle = ep ? `T${ep.season}:E${ep.episode} · ${ep.title}` : detail?.releaseInfo;
-
-    // 1. Direct HTTP or Embed streams (HDHub #1 -> TV Portuguesa #2)
-    const directOrEmbed = candidates.find(
-      (c) => (c.kind === 'direct' && c.playbackUrl) || (c.kind === 'embed' && c.externalUrl)
+    const firstValid = candidates.find(
+      (c) =>
+        (c.kind === 'torrent' && (c.torrentStreamUrl || c.magnetUri)) ||
+        (c.kind === 'direct' && c.playbackUrl) ||
+        (c.kind === 'embed' && c.externalUrl)
     );
-    if (directOrEmbed) {
-      onStartPlayback(
-        {
-          title: detail?.name || item.name,
-          subtitle: epSubtitle || undefined,
-          mode: directOrEmbed.kind === 'direct' ? 'video' : 'embed',
-          url:
-            (directOrEmbed.kind === 'direct'
-              ? directOrEmbed.playbackUrl
-              : directOrEmbed.externalUrl) || '',
-          externalUrl:
-            directOrEmbed.kind === 'direct' ? directOrEmbed.url : directOrEmbed.externalUrl,
-          subtitles: subsList,
-          fallbackQueue: buildFallbackQueue(candidates, directOrEmbed),
-        },
-        item,
-        ep || undefined
-      );
-      return;
-    }
-
-    // 2. Torrentio (Debrid if configured, otherwise direct built-in WebTorrent stream!)
-    const torrentCandidate = candidates.find(
-      (c) => c.kind === 'torrent' && (c.torrentStreamUrl || c.magnetUri)
-    );
-    if (torrentCandidate) {
-      await handlePlayCandidate(torrentCandidate, subsList, ep);
+    if (firstValid) {
+      await handlePlayCandidate(firstValid, subsList, ep, candidates);
       return;
     }
 
@@ -281,13 +275,15 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
   const handlePlayCandidate = async (
     candidate: StreamCandidate,
     subsOverride?: SubtitleTrack[],
-    epOverride?: EpisodeItem | null
+    epOverride?: EpisodeItem | null,
+    poolOverride?: StreamCandidate[]
   ) => {
     setActionNotice(null);
-    const activeSubs = subsOverride || subtitles;
+    const hint = streamHintFor(candidate);
+    const activeSubs = rankSubtitlesForStream(subsOverride || subtitles, hint);
     const ep = epOverride !== undefined ? epOverride : selectedEpisode;
     const epSubtitle = ep ? `T${ep.season}:E${ep.episode} · ${ep.title}` : detail?.releaseInfo;
-    const fallbackQueue = buildFallbackQueue(allStreams, candidate);
+    const fallbackQueue = buildFallbackQueue(poolOverride || allStreams, candidate);
 
     if (candidate.kind === 'direct' && candidate.playbackUrl) {
       onStartPlayback(
@@ -297,7 +293,9 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
           mode: 'video',
           url: candidate.playbackUrl,
           externalUrl: candidate.url,
+          streamFormat: candidate.streamFormat,
           subtitles: activeSubs,
+          matchHint: hint,
           fallbackQueue,
         },
         item,
@@ -315,6 +313,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
           url: candidate.externalUrl,
           externalUrl: candidate.externalUrl,
           subtitles: activeSubs,
+          matchHint: hint,
           fallbackQueue,
         },
         item,
@@ -347,6 +346,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
                 url: data.playbackUrl,
                 externalUrl: data.directUrl,
                 subtitles: activeSubs,
+                matchHint: hint,
                 fallbackQueue,
               },
               item,
@@ -371,6 +371,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
             externalUrl: candidate.magnetUri,
             subtitles: activeSubs,
             isTorrent: true,
+            matchHint: hint,
             fallbackQueue,
           },
           item,
@@ -474,9 +475,14 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
                 <button
                   type="button"
                   data-tv-autofocus="true"
-                  disabled={loadingStreams && allStreams.length === 0}
-                  onClick={() => launchBestAutomaticStream(allStreams, subtitles)}
-                  className="tv-focusable touch-pressable min-h-[48px] px-6 py-2.5 rounded-full bg-white hover:bg-zinc-200 disabled:opacity-60 text-black font-bold text-sm flex items-center gap-2 shadow-lg"
+                  onClick={() => {
+                    if (loadingStreams && allStreams.length === 0) {
+                      autoLaunchPendingRef.current = true;
+                      return;
+                    }
+                    void launchBestAutomaticStream(allStreams, subtitles);
+                  }}
+                  className="tv-focusable touch-pressable min-h-[48px] px-6 py-2.5 rounded-full bg-white hover:bg-zinc-200 text-black font-bold text-sm flex items-center gap-2 shadow-lg"
                 >
                   {loadingStreams && allStreams.length === 0 ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
@@ -656,7 +662,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="font-display text-lg font-bold text-white">
-                    Fontes Manuais (1.º HDHub · 2.º TV Portuguesa · 3.º Torrentio)
+                    Fontes Manuais (1.º Plavio · 2.º Torrentio · 3.º HDHub · 4.º TV Portuguesa)
                   </h3>
                   <p className="text-xs text-zinc-400">
                     {selectedEpisode

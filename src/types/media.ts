@@ -79,6 +79,7 @@ export interface StreamCandidate {
   kind: 'direct' | 'embed' | 'torrent';
   url?: string;
   playbackUrl?: string;
+  streamFormat?: 'mp4' | 'hls' | 'dash';
   torrentStreamUrl?: string;
   externalUrl?: string;
   infoHash?: string;
@@ -102,6 +103,8 @@ export interface SubtitleTrack {
   url: string;
   vttUrl: string;
   fileName: string;
+  releaseName?: string;
+  matchScore?: number;
 }
 
 export interface StremioAddon {
@@ -133,6 +136,7 @@ export interface MusicPlaylist {
   title: string;
   subtitle: string;
   artworkUrl: string;
+  tag?: string;
 }
 
 export interface MusicArtist {

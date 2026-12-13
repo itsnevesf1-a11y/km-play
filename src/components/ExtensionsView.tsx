@@ -1,8 +1,13 @@
-import React, { useState } from 'react';
-import { Plus, Trash2, CheckCircle2, Puzzle, KeyRound, Play } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Plus, Trash2, CheckCircle2, Puzzle, KeyRound, Play, Tv, Download } from 'lucide-react';
 import type { DebridConfig } from '../data/defaults';
 import type { StremioAddon } from '../types/media';
 import type { ActiveVideoPlayback } from './VideoPlaybackOverlay';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
 
 interface ExtensionsViewProps {
   addons: StremioAddon[];
@@ -31,6 +36,42 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
   const [provider, setProvider] = useState<'none' | 'realdebrid' | 'torbox'>(debrid.provider);
   const [token, setToken] = useState(debrid.token);
   const [debridSaved, setDebridSaved] = useState(false);
+
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [isInstalledApp, setIsInstalledApp] = useState(false);
+
+  useEffect(() => {
+    const standalone =
+      window.matchMedia('(display-mode: standalone)').matches ||
+      window.matchMedia('(display-mode: fullscreen)').matches;
+    if (standalone) setIsInstalledApp(true);
+
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    const onInstalled = () => {
+      setIsInstalledApp(true);
+      setInstallPrompt(null);
+    };
+
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
+
+  const handleInstallPwa = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    const res = await installPrompt.userChoice;
+    if (res.outcome === 'accepted') {
+      setIsInstalledApp(true);
+      setInstallPrompt(null);
+    }
+  };
 
   const handleInstallAddon = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -215,7 +256,7 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
               Debrid Opcional (Aceleração Real-Debrid / TorBox)
             </h2>
             <p className="text-xs text-zinc-400">
-              O Torrentio já reproduz diretamente via motor integrado (até 1080p), ou usa Debrid para cache instantâneo.
+              O Plavio e o Torrentio já reproduzem diretamente sem conta (até 1080p), ou usa Debrid para cache instantâneo.
             </p>
           </div>
         </div>
@@ -292,6 +333,56 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({
           </div>
         </form>
       )}
+      {/* Android TV APK & PWA Readiness Card */}
+      <div className="p-5 md:p-6 rounded-2xl bg-[#141013]/90 border border-white/[0.1] space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <Tv className="w-6 h-6 text-[#FF3B30] shrink-0 mt-0.5" />
+            <div>
+              <h2 className="font-display text-lg font-bold text-white">
+                Android TV APK &amp; Instalação no Dispositivo
+              </h2>
+              <p className="text-xs md:text-sm text-zinc-400 mt-1">
+                Aplicação preparada em modo horizontal com manifesto Leanback, ícones nativos, navegação total por comando (D-Pad + Voltar) e projeto pronto para compilar em APK via Capacitor ou Bubblewrap.
+              </p>
+            </div>
+          </div>
+
+          {!isInstalledApp && installPrompt && (
+            <button
+              type="button"
+              onClick={handleInstallPwa}
+              className="tv-focusable touch-pressable min-h-[48px] px-5 rounded-xl bg-[#FF3B30] hover:bg-[#E02E24] text-white text-sm font-bold flex items-center justify-center gap-2 shrink-0"
+            >
+              <Download className="w-4 h-4" />
+              <span>Instalar App</span>
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-zinc-300">
+          <div className="p-3.5 rounded-xl bg-black/50 border border-white/[0.07] space-y-1">
+            <p className="font-bold text-white">Gerar APK Android TV (Capacitor)</p>
+            <p className="text-zinc-400 leading-relaxed">
+              No PC com Android Studio: define <code className="text-zinc-200">server.url</code> em{' '}
+              <code className="text-zinc-200">capacitor.config.ts</code>, corre{' '}
+              <code className="text-zinc-200">npm run build</code>,{' '}
+              <code className="text-zinc-200">npx cap add android</code>, aplica{' '}
+              <code className="text-zinc-200">AndroidManifest.leanback.xml</code> e gera o APK em{' '}
+              <code className="text-zinc-200">Build → Build APK(s)</code> (ou{' '}
+              <code className="text-zinc-200">./gradlew assembleDebug</code>). Ver guia completo em{' '}
+              <code className="text-zinc-200">android-tv-apk/README.md</code>.
+            </p>
+          </div>
+          <div className="p-3.5 rounded-xl bg-black/50 border border-white/[0.07] space-y-1">
+            <p className="font-bold text-white">Tablet Horizontal &amp; Atalho Direto</p>
+            <p className="text-zinc-400 leading-relaxed">
+              No Chrome/Edge em Tablet Android ou no Safari em iPad, seleciona{' '}
+              <span className="text-zinc-200 font-semibold">Instalar Aplicação / Ecrã Principal</span> para abrir em ecrã completo sem barra de browser.
+            </p>
+          </div>
+        </div>
+      </div>
     </div>
   );
 };

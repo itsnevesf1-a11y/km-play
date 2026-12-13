@@ -14,6 +14,8 @@ export const GENERATED_IMAGES = {
   ptCoast: '/src/assets/images/portugal_cinema_coast_1797030970294.jpg',
 };
 
+export const PLAVIO_ENDPOINT = 'https://hd.plavio.site';
+
 export const HDHUB_ENDPOINT =
   'https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyJ9';
 
@@ -27,37 +29,48 @@ export const OPENSUBTITLES_ENDPOINT = 'https://opensubtitles-v3.strem.io';
 
 export const DEFAULT_ADDONS: StremioAddon[] = [
   {
-    id: 'hdhub',
-    name: 'HDHub',
-    description: 'Fonte principal (1.ª prioridade) para filmes e séries com streams diretos 1080p e 720p.',
-    endpoint: HDHUB_ENDPOINT,
+    id: 'plavio',
+    name: 'Plavio',
+    description: 'Fonte principal (1.ª prioridade) para filmes e séries com streams 1080p, 720p e legendas.',
+    endpoint: PLAVIO_ENDPOINT,
     enabled: true,
     locked: false,
     types: ['movie', 'series'],
-    resources: ['stream'],
+    resources: ['stream', 'subtitles'],
     badge: '1.ª Opção',
-  },
-  {
-    id: 'tv-portuguesa',
-    name: 'TV Portuguesa',
-    description: 'Filmes, séries e novelas portuguesas (Tugaflix e Novelas Portuguesas).',
-    endpoint: TV_PORTUGUESA_ENDPOINT,
-    enabled: true,
-    locked: false,
-    types: ['movie', 'series'],
-    resources: ['catalog', 'meta', 'stream'],
-    badge: '2.ª Opção',
   },
   {
     id: 'torrentio',
     name: 'Torrentio',
-    description: 'Alternativa multi-qualidade com pesquisa por seeders e compatibilidade Debrid.',
+    description: 'Fonte torrent (2.ª prioridade) ordenada por maior número de seeds até 1080p e compatível com Debrid.',
     endpoint: TORRENTIO_ENDPOINT,
     enabled: true,
     locked: false,
     types: ['movie', 'series'],
     resources: ['stream'],
+    badge: '2.ª Opção',
+  },
+  {
+    id: 'hdhub',
+    name: 'HDHub',
+    description: 'Alternativa direta (3.ª prioridade) para filmes e séries com streams 1080p e 720p.',
+    endpoint: HDHUB_ENDPOINT,
+    enabled: true,
+    locked: false,
+    types: ['movie', 'series'],
+    resources: ['stream'],
     badge: '3.ª Opção',
+  },
+  {
+    id: 'tv-portuguesa',
+    name: 'TV Portuguesa',
+    description: 'Filmes, séries e novelas portuguesas (4.ª prioridade · Tugaflix e Novelas Portuguesas).',
+    endpoint: TV_PORTUGUESA_ENDPOINT,
+    enabled: true,
+    locked: false,
+    types: ['movie', 'series'],
+    resources: ['catalog', 'meta', 'stream'],
+    badge: '4.ª Opção',
   },
   {
     id: 'streaming-catalogs',
@@ -132,7 +145,12 @@ export function loadAddons(): StremioAddon[] {
     const existing = byId.get(def.id);
     return existing ? { ...def, enabled: def.locked ? true : existing.enabled } : def;
   });
-  const custom = saved.filter((a) => a.id.startsWith('custom_'));
+  const custom = saved.filter(
+    (a) =>
+      a.id.startsWith('custom_') &&
+      !a.endpoint.includes('hd.plavio.site') &&
+      !a.endpoint.includes('tvs-de-portugal.fly.dev/tv')
+  );
   return [...mergedDefaults, ...custom];
 }
 

@@ -1,12 +1,11 @@
 import React, { useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Film } from 'lucide-react';
-import type { InputMode, MediaCatalogItem } from '../types/media';
+import type { MediaCatalogItem } from '../types/media';
 
 interface HorizontalRailProps {
   title: string;
   subtitle?: string;
   items: MediaCatalogItem[];
-  inputMode: InputMode;
   onSelect: (item: MediaCatalogItem) => void;
   variant?: 'poster' | 'backdrop';
 }
@@ -46,7 +45,6 @@ export const HorizontalRail: React.FC<HorizontalRailProps> = ({
   title,
   subtitle,
   items,
-  inputMode,
   onSelect,
   variant = 'poster',
 }) => {
@@ -105,12 +103,8 @@ export const HorizontalRail: React.FC<HorizontalRailProps> = ({
             onClick={() => onSelect(item)}
             className={`tv-focusable touch-pressable group snap-start shrink-0 text-left rounded-2xl bg-[#141418]/90 border border-white/[0.09] hover:border-white/30 overflow-hidden transition-transform duration-200 shadow-lg shadow-black/40 ${
               variant === 'backdrop'
-                ? inputMode === 'tv'
-                  ? 'w-[288px] md:w-[330px]'
-                  : 'w-[254px] md:w-[296px]'
-                : inputMode === 'tv'
-                  ? 'w-[172px] md:w-[200px]'
-                  : 'w-[150px] md:w-[180px]'
+                ? 'w-[272px] md:w-[318px]'
+                : 'w-[162px] md:w-[192px]'
             }`}
           >
             <div

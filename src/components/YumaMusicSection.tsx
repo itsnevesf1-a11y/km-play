@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
   Play,
@@ -18,7 +18,6 @@ import {
 } from 'lucide-react';
 import { GENERATED_IMAGES } from '../data/defaults';
 import type {
-  InputMode,
   LyricsPayload,
   MusicAlbum,
   MusicArtist,
@@ -41,17 +40,21 @@ export interface MusicPlayerController {
   loadingLyrics: boolean;
   nowPlayingOpen: boolean;
   setNowPlayingOpen: (v: boolean) => void;
-  playTrack: (track: MusicTrack, sourceList?: MusicTrack[]) => void;
+  playTrack: (track: MusicTrack, sourceList?: MusicTrack[], openFullscreen?: boolean) => void;
   togglePlayPause: () => void;
   seekTo: (sec: number) => void;
   stepTrack: (delta: number) => void;
 }
 
 interface YumaMusicSectionProps {
+  editorialPlaylists?: MusicPlaylist[];
   playlists: MusicPlaylist[];
   artists: MusicArtist[];
   albums: MusicAlbum[];
   topTracks: MusicTrack[];
+  trendingTracks?: MusicTrack[];
+  topGlobalTracks?: MusicTrack[];
+  newReleaseTracks?: MusicTrack[];
   loadingDiscover: boolean;
   likedTracks: MusicTrack[];
   likedPlaylists: MusicPlaylist[];
@@ -68,7 +71,6 @@ interface YumaMusicSectionProps {
     artworkUrl: string;
   } | null;
   onClearInitialBrowse?: () => void;
-  inputMode: InputMode;
   backHandlerRef?: React.MutableRefObject<(() => boolean) | null>;
 }
 
@@ -80,10 +82,14 @@ function formatDuration(sec: number): string {
 }
 
 export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
+  editorialPlaylists = [],
   playlists,
   artists,
   albums,
   topTracks,
+  trendingTracks = [],
+  topGlobalTracks = [],
+  newReleaseTracks = [],
   loadingDiscover,
   likedTracks,
   likedPlaylists,
@@ -94,7 +100,6 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
   player,
   initialBrowse,
   onClearInitialBrowse,
-  inputMode,
   backHandlerRef,
 }) => {
   const [query, setQuery] = useState('');
@@ -106,6 +111,7 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
     albums: MusicAlbum[];
   } | null>(null);
   const [activeSubTab, setActiveSubTab] = useState<'explore' | 'liked'>('explore');
+  const [selectedSection, setSelectedSection] = useState<string>('all');
 
   const [browsing, setBrowsing] = useState<{
     kind: 'playlist' | 'artist' | 'album';
@@ -115,6 +121,7 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
     artworkUrl: string;
   } | null>(null);
   const [browseLoading, setBrowseLoading] = useState(false);
+  const [browseError, setBrowseError] = useState<string | null>(null);
   const [browseTracks, setBrowseTracks] = useState<MusicTrack[]>([]);
   const [browseAlbums, setBrowseAlbums] = useState<MusicAlbum[]>([]);
 
@@ -125,8 +132,10 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
     subtitle?: string;
     artworkUrl: string;
   }) => {
+    setActiveSubTab('explore');
     setBrowsing(item);
     setBrowseLoading(true);
+    setBrowseError(null);
     setBrowseTracks([]);
     setBrowseAlbums([]);
     try {
@@ -137,6 +146,9 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
       });
       const resp = await fetch(`/api/music/browse/${encodeURIComponent(item.browseId)}?${qs.toString()}`);
       const data = await resp.json();
+      if (!resp.ok) {
+        throw new Error(data.error || 'Falha ao obter faixas desta seleção.');
+      }
       const collectionCover = data.resolvedArtwork || item.artworkUrl || GENERATED_IMAGES.yumaAudio;
       if (data.resolvedArtwork && data.resolvedArtwork !== item.artworkUrl) {
         setBrowsing((prev) => (prev && prev.browseId === item.browseId ? { ...prev, artworkUrl: collectionCover } : prev));
@@ -151,8 +163,9 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
       }));
       setBrowseTracks(normalizedTracks);
       setBrowseAlbums(normalizedAlbums);
-    } catch {
+    } catch (err) {
       setBrowseTracks([]);
+      setBrowseError((err as Error)?.message || 'Não foi possível carregar faixas de momento.');
     } finally {
       setBrowseLoading(false);
     }
@@ -184,19 +197,24 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
     };
   }, [backHandlerRef, browsing, searchResults]);
 
-  const handleSearch = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const q = query.trim();
+  const searchSeqRef = useRef(0);
+
+  const runMusicSearch = useCallback(async (rawQuery: string) => {
+    const q = rawQuery.trim();
     if (!q) {
+      searchSeqRef.current += 1;
       setSearchResults(null);
+      setSearching(false);
       return;
     }
+    const seq = ++searchSeqRef.current;
     setSearching(true);
     setBrowsing(null);
     setActiveSubTab('explore');
     try {
       const resp = await fetch(`/api/music/search?q=${encodeURIComponent(q)}`);
       const data = await resp.json();
+      if (searchSeqRef.current !== seq) return;
       setSearchResults({
         tracks: data.tracks || [],
         playlists: data.playlists || [],
@@ -204,8 +222,30 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
         albums: data.albums || [],
       });
     } finally {
-      setSearching(false);
+      if (searchSeqRef.current === seq) {
+        setSearching(false);
+      }
     }
+  }, []);
+
+  useEffect(() => {
+    const q = query.trim();
+    if (!q) {
+      searchSeqRef.current += 1;
+      setSearchResults(null);
+      setSearching(false);
+      return;
+    }
+    if (q.length < 2) return;
+    const timer = window.setTimeout(() => {
+      void runMusicSearch(q);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [query, runMusicSearch]);
+
+  const handleSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    void runMusicSearch(query);
   };
 
   const visiblePlaylists = searchResults ? searchResults.playlists : playlists;
@@ -222,26 +262,26 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
 
   return (
     <div className="max-w-[1600px] mx-auto px-5 md:px-10 py-6 space-y-8 pb-28">
-      {/* Apple TV / Spotify TV Discovery Header */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      {/* Apple TV / Spotify & YouTube Music TV Discovery Header */}
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl md:text-3xl font-bold text-white tracking-tight">
             Música Internacional
           </h1>
           <p className="text-sm text-zinc-400 mt-1">
-            Playlists globais, artistas, álbuns e favoritos sincronizados via YouTube Music
+            Destaques globais, Top 100, novidades e áudio completo via YouTube Music
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <div data-tv-row="true" className="inline-flex p-1 rounded-2xl bg-white/[0.07] border border-white/[0.1]">
+        <div data-tv-row="true" className="flex flex-wrap items-center gap-3">
+          <div className="inline-flex p-1 rounded-2xl bg-white/[0.07] border border-white/[0.1]">
             <button
               type="button"
               onClick={() => {
                 setActiveSubTab('explore');
                 setBrowsing(null);
               }}
-              className={`tv-focusable touch-pressable min-h-[42px] px-4 rounded-xl text-sm font-semibold transition-colors ${
+              className={`tv-focusable touch-pressable min-h-[44px] px-4 rounded-xl text-sm font-semibold transition-colors ${
                 activeSubTab === 'explore' && !browsing
                   ? 'bg-white text-black'
                   : 'text-zinc-300 hover:text-white'
@@ -255,7 +295,7 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
                 setActiveSubTab('liked');
                 setBrowsing(null);
               }}
-              className={`tv-focusable touch-pressable min-h-[42px] px-4 rounded-xl text-sm font-semibold flex items-center gap-2 transition-colors ${
+              className={`tv-focusable touch-pressable min-h-[44px] px-4 rounded-xl text-sm font-semibold flex items-center gap-2 transition-colors ${
                 activeSubTab === 'liked' && !browsing
                   ? 'bg-white text-black'
                   : 'text-zinc-300 hover:text-white'
@@ -266,7 +306,18 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
             </button>
           </div>
 
-          <form data-tv-row="true" onSubmit={handleSearch} className="flex items-center gap-2 w-full sm:w-auto">
+          {player.currentTrack && (
+            <button
+              type="button"
+              onClick={() => player.setNowPlayingOpen(true)}
+              className="tv-focusable touch-pressable min-h-[44px] px-4 rounded-xl bg-white/[0.08] border border-white/[0.12] text-sm font-semibold text-white inline-flex items-center gap-2"
+            >
+              <Mic2 className="w-4 h-4 text-[#FF3B30]" />
+              <span>A Tocar Agora · Letra</span>
+            </button>
+          )}
+
+          <form onSubmit={handleSearch} className="flex items-center gap-2 w-full sm:w-auto">
             <div className="relative flex-1 sm:w-72">
               <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
@@ -290,13 +341,47 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
         </div>
       </div>
 
+      {/* Section / Mood Filter Strip for Android TV */}
+      {!browsing && activeSubTab === 'explore' && !searchResults && (
+        <div data-tv-row="true" className="flex items-center gap-2.5 overflow-x-auto no-scrollbar py-1">
+          {[
+            { id: 'all', label: 'Tudo' },
+            { id: 'Destaques', label: 'Destaques' },
+            { id: 'Top Global', label: 'Top Global' },
+            { id: 'Novidades', label: 'Novidades' },
+            { id: 'Pop & Hits', label: 'Pop & Hits' },
+            { id: 'Hip-Hop & R&B', label: 'Hip-Hop & R&B' },
+            { id: 'Rock', label: 'Rock' },
+            { id: 'Dance & Energia', label: 'Dance & Energia' },
+            { id: 'Chill & Acoustic', label: 'Chill & Acoustic' },
+          ].map((sec) => {
+            const active = selectedSection === sec.id;
+            return (
+              <button
+                key={sec.id}
+                type="button"
+                onClick={() => setSelectedSection(sec.id)}
+                className={`tv-focusable touch-pressable shrink-0 min-h-[44px] px-4 rounded-xl text-sm font-semibold transition-colors border ${
+                  active
+                    ? 'bg-[#FF3B30] text-white border-[#FF3B30] shadow-lg'
+                    : 'bg-[#141013]/90 text-zinc-300 hover:text-white border-white/[0.1]'
+                }`}
+              >
+                {sec.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* Drill-down Playlist / Artist / Album View */}
       {browsing ? (
         <div className="space-y-6">
           <button
             type="button"
+            data-tv-autofocus="true"
             onClick={() => setBrowsing(null)}
-            className="tv-focusable touch-pressable min-h-[44px] px-4 rounded-xl bg-white/[0.08] border border-white/[0.1] text-sm font-semibold text-white inline-flex items-center gap-2"
+            className="tv-focusable touch-pressable min-h-[46px] px-5 rounded-xl bg-white/[0.1] border border-white/[0.15] text-sm font-semibold text-white inline-flex items-center gap-2"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>Voltar às Playlists e Álbuns</span>
@@ -334,7 +419,7 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
                 {browseTracks.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => player.playTrack(browseTracks[0], browseTracks)}
+                    onClick={() => player.playTrack(browseTracks[0], browseTracks, true)}
                     className="tv-focusable touch-pressable min-h-[48px] px-6 rounded-full bg-white hover:bg-zinc-200 text-black font-bold text-sm inline-flex items-center gap-2"
                   >
                     <Play className="w-4 h-4" fill="currentColor" />
@@ -403,6 +488,28 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
             <div className="py-12 text-center text-sm text-zinc-400">
               A carregar faixas do YouTube Music...
             </div>
+          ) : browseTracks.length === 0 && browseAlbums.length === 0 ? (
+            <div className="p-8 rounded-2xl bg-[#141013]/90 border border-white/[0.1] text-center space-y-4">
+              <p className="text-sm md:text-base font-semibold text-white">
+                {browseError || 'Não foram encontradas faixas disponíveis nesta lista neste momento.'}
+              </p>
+              <div data-tv-row="true" className="flex items-center justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => openCollection(browsing)}
+                  className="tv-focusable touch-pressable min-h-[44px] px-5 rounded-full bg-white text-black font-bold text-sm"
+                >
+                  Tentar Novamente
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBrowsing(null)}
+                  className="tv-focusable touch-pressable min-h-[44px] px-5 rounded-full bg-white/[0.1] text-white font-semibold text-sm"
+                >
+                  Voltar
+                </button>
+              </div>
+            </div>
           ) : (
             <div className="space-y-6">
               {browsing.kind === 'artist' && browseAlbums.length > 0 && (
@@ -434,9 +541,12 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
                           >
                             <div className="aspect-square rounded-xl overflow-hidden bg-zinc-900">
                               <img
-                                src={alb.artworkUrl}
+                                src={alb.artworkUrl || GENERATED_IMAGES.yumaAudio}
                                 alt={alb.title}
                                 referrerPolicy="no-referrer"
+                                onError={(e) => {
+                                  (e.currentTarget as HTMLImageElement).src = GENERATED_IMAGES.yumaAudio;
+                                }}
                                 className="w-full h-full object-cover"
                               />
                             </div>
@@ -449,13 +559,19 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
                           <div className="flex justify-end">
                             <button
                               type="button"
-                              aria-label={`Favoritar álbum ${alb.title}`}
+                              aria-label={albLiked ? `Remover ${alb.title} dos favoritos` : `Guardar álbum ${alb.title}`}
                               onClick={() => onToggleLikeAlbum(alb)}
-                              className={`tv-focusable touch-pressable min-h-[38px] min-w-[38px] rounded-lg flex items-center justify-center ${
-                                albLiked ? 'text-[#FF3B30]' : 'text-zinc-500 hover:text-white'
+                              className={`tv-focusable touch-pressable min-h-[44px] px-3.5 rounded-xl flex items-center gap-1.5 text-xs font-semibold border ${
+                                albLiked
+                                  ? 'bg-[#FF3B30]/20 border-[#FF3B30]/70 text-white'
+                                  : 'bg-white/[0.06] border-white/[0.08] text-zinc-300 hover:text-white'
                               }`}
                             >
-                              <Heart className="w-4 h-4" fill={albLiked ? 'currentColor' : 'none'} />
+                              <Heart
+                                className={`w-4 h-4 ${albLiked ? 'text-[#FF3B30]' : ''}`}
+                                fill={albLiked ? 'currentColor' : 'none'}
+                              />
+                              <span>{albLiked ? 'Guardado' : 'Guardar'}</span>
                             </button>
                           </div>
                         </div>
@@ -486,8 +602,8 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
                         >
                           <button
                             type="button"
-                            onClick={() => player.playTrack(track, browseTracks)}
-                            className="tv-focusable touch-pressable flex-1 min-w-0 min-h-[48px] flex items-center gap-3.5 text-left rounded-xl px-1.5"
+                            onClick={() => player.playTrack(track, browseTracks, true)}
+                            className="tv-focusable touch-pressable flex-1 min-w-0 min-h-[52px] flex items-center gap-3.5 text-left rounded-xl px-1.5"
                           >
                             <span className="w-6 text-xs font-mono-nums text-zinc-500 text-right shrink-0">
                               {idx + 1}
@@ -505,17 +621,17 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
                                   img.src = GENERATED_IMAGES.yumaAudio;
                                 }
                               }}
-                              className="w-11 h-11 rounded-lg object-cover bg-zinc-900 shrink-0"
+                              className="w-12 h-12 rounded-lg object-cover bg-zinc-900 shrink-0"
                             />
                             <div className="min-w-0 flex-1">
                               <p
-                                className={`text-sm font-semibold truncate ${
+                                className={`text-sm md:text-base font-semibold truncate ${
                                   active ? 'text-[#FF3B30]' : 'text-white'
                                 }`}
                               >
                                 {track.title}
                               </p>
-                              <p className="text-xs text-zinc-400 truncate">
+                              <p className="text-xs md:text-sm text-zinc-400 truncate">
                                 {track.artist}
                                 {track.album ? ` · ${track.album}` : ''}
                               </p>
@@ -529,13 +645,19 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
 
                           <button
                             type="button"
-                            aria-label={`Favoritar ${track.title}`}
+                            aria-label={liked ? `Remover ${track.title} dos favoritos` : `Guardar ${track.title}`}
                             onClick={() => onToggleLikeTrack(track)}
-                            className={`tv-focusable touch-pressable min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center shrink-0 ${
-                              liked ? 'text-[#FF3B30]' : 'text-zinc-500 hover:text-white'
+                            className={`tv-focusable touch-pressable min-h-[44px] px-3.5 rounded-xl flex items-center gap-1.5 text-xs font-semibold border shrink-0 ${
+                              liked
+                                ? 'bg-[#FF3B30]/20 border-[#FF3B30]/70 text-white'
+                                : 'bg-white/[0.06] border-white/[0.08] text-zinc-300 hover:text-white'
                             }`}
                           >
-                            <Heart className="w-4 h-4" fill={liked ? 'currentColor' : 'none'} />
+                            <Heart
+                              className={`w-4 h-4 ${liked ? 'text-[#FF3B30]' : ''}`}
+                              fill={liked ? 'currentColor' : 'none'}
+                            />
+                            <span className="hidden sm:inline">{liked ? 'Guardada' : 'Guardar'}</span>
                           </button>
                         </div>
                       );
@@ -570,9 +692,12 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
                           >
                             <div className="aspect-square rounded-xl overflow-hidden bg-zinc-900">
                               <img
-                                src={alb.artworkUrl}
+                                src={alb.artworkUrl || GENERATED_IMAGES.yumaAudio}
                                 alt={alb.title}
                                 referrerPolicy="no-referrer"
+                                onError={(e) => {
+                                  (e.currentTarget as HTMLImageElement).src = GENERATED_IMAGES.yumaAudio;
+                                }}
                                 className="w-full h-full object-cover"
                               />
                             </div>
@@ -585,13 +710,19 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
                           <div className="flex justify-end">
                             <button
                               type="button"
-                              aria-label={`Favoritar álbum ${alb.title}`}
+                              aria-label={albLiked ? `Remover álbum ${alb.title}` : `Guardar álbum ${alb.title}`}
                               onClick={() => onToggleLikeAlbum(alb)}
-                              className={`tv-focusable touch-pressable min-h-[38px] min-w-[38px] rounded-lg flex items-center justify-center ${
-                                albLiked ? 'text-[#FF3B30]' : 'text-zinc-500 hover:text-white'
+                              className={`tv-focusable touch-pressable min-h-[44px] px-3.5 rounded-xl flex items-center gap-1.5 text-xs font-semibold border ${
+                                albLiked
+                                  ? 'bg-[#FF3B30]/20 border-[#FF3B30]/70 text-white'
+                                  : 'bg-white/[0.06] border-white/[0.08] text-zinc-300 hover:text-white'
                               }`}
                             >
-                              <Heart className="w-4 h-4" fill={albLiked ? 'currentColor' : 'none'} />
+                              <Heart
+                                className={`w-4 h-4 ${albLiked ? 'text-[#FF3B30]' : ''}`}
+                                fill={albLiked ? 'currentColor' : 'none'}
+                              />
+                              <span>{albLiked ? 'Guardado' : 'Guardar'}</span>
                             </button>
                           </div>
                         </div>
@@ -608,7 +739,7 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
         <div className="space-y-9">
           {totalFavoritesCount === 0 && (
             <div className="p-10 rounded-2xl bg-[#141013]/90 border border-white/[0.09] text-center text-sm text-zinc-400">
-              Ainda não tens músicas, playlists ou álbuns favoritos. Carrega no coração em qualquer item!
+              Ainda não tens músicas, playlists ou álbuns favoritos. Usa o botão Guardar em qualquer item!
             </div>
           )}
 
@@ -619,11 +750,11 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
                 <ListMusic className="w-5 h-5 text-[#FF3B30]" />
                 <span>Playlists Favoritas ({likedPlaylists.length})</span>
               </h2>
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
                 {likedPlaylists.map((pl) => (
                   <div
                     key={pl.browseId}
-                    className="p-3 rounded-2xl bg-[#141013]/90 border border-white/[0.09] space-y-2.5 flex flex-col justify-between"
+                    className="p-3.5 rounded-2xl bg-[#141013]/90 border border-white/[0.09] space-y-3 flex flex-col justify-between"
                   >
                     <button
                       type="button"
@@ -640,14 +771,17 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
                     >
                       <div className="aspect-square rounded-xl overflow-hidden bg-zinc-900">
                         <img
-                          src={pl.artworkUrl}
+                          src={pl.artworkUrl || GENERATED_IMAGES.yumaAudio}
                           alt={pl.title}
                           referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            (e.currentTarget as HTMLImageElement).src = GENERATED_IMAGES.yumaAudio;
+                          }}
                           className="w-full h-full object-cover"
                         />
                       </div>
                       <div>
-                        <p className="text-sm font-bold text-white truncate">{pl.title}</p>
+                        <p className="text-sm md:text-base font-bold text-white truncate">{pl.title}</p>
                         <p className="text-xs text-zinc-400 truncate">{pl.subtitle}</p>
                       </div>
                     </button>
@@ -656,9 +790,10 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
                         type="button"
                         aria-label={`Remover playlist ${pl.title}`}
                         onClick={() => onToggleLikePlaylist(pl)}
-                        className="tv-focusable touch-pressable min-h-[38px] min-w-[38px] rounded-lg flex items-center justify-center text-[#FF3B30]"
+                        className="tv-focusable touch-pressable min-h-[44px] px-3.5 rounded-xl flex items-center gap-1.5 text-xs font-semibold bg-[#FF3B30]/20 border border-[#FF3B30]/70 text-white"
                       >
-                        <Heart className="w-4 h-4" fill="currentColor" />
+                        <Heart className="w-4 h-4 text-[#FF3B30]" fill="currentColor" />
+                        <span>Remover</span>
                       </button>
                     </div>
                   </div>
@@ -674,11 +809,11 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
                 <Disc3 className="w-5 h-5 text-[#FF3B30]" />
                 <span>Álbuns Favoritos ({likedAlbums.length})</span>
               </h2>
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
                 {likedAlbums.map((alb) => (
                   <div
                     key={alb.browseId}
-                    className="p-3 rounded-2xl bg-[#141013]/90 border border-white/[0.09] space-y-2.5 flex flex-col justify-between"
+                    className="p-3.5 rounded-2xl bg-[#141013]/90 border border-white/[0.09] space-y-3 flex flex-col justify-between"
                   >
                     <button
                       type="button"
@@ -695,14 +830,17 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
                     >
                       <div className="aspect-square rounded-xl overflow-hidden bg-zinc-900">
                         <img
-                          src={alb.artworkUrl}
+                          src={alb.artworkUrl || GENERATED_IMAGES.yumaAudio}
                           alt={alb.title}
                           referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            (e.currentTarget as HTMLImageElement).src = GENERATED_IMAGES.yumaAudio;
+                          }}
                           className="w-full h-full object-cover"
                         />
                       </div>
                       <div>
-                        <p className="text-sm font-bold text-white truncate">{alb.title}</p>
+                        <p className="text-sm md:text-base font-bold text-white truncate">{alb.title}</p>
                         <p className="text-xs text-zinc-400 truncate">{alb.artist}</p>
                       </div>
                     </button>
@@ -711,9 +849,10 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
                         type="button"
                         aria-label={`Remover álbum ${alb.title}`}
                         onClick={() => onToggleLikeAlbum(alb)}
-                        className="tv-focusable touch-pressable min-h-[38px] min-w-[38px] rounded-lg flex items-center justify-center text-[#FF3B30]"
+                        className="tv-focusable touch-pressable min-h-[44px] px-3.5 rounded-xl flex items-center gap-1.5 text-xs font-semibold bg-[#FF3B30]/20 border border-[#FF3B30]/70 text-white"
                       >
-                        <Heart className="w-4 h-4" fill="currentColor" />
+                        <Heart className="w-4 h-4 text-[#FF3B30]" fill="currentColor" />
+                        <span>Remover</span>
                       </button>
                     </div>
                   </div>
@@ -731,7 +870,7 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
                 </h2>
                 <button
                   type="button"
-                  onClick={() => player.playTrack(likedTracks[0], likedTracks)}
+                  onClick={() => player.playTrack(likedTracks[0], likedTracks, true)}
                   className="tv-focusable touch-pressable min-h-[44px] px-5 rounded-full bg-white text-black font-bold text-sm flex items-center gap-2"
                 >
                   <Play className="w-4 h-4" fill="currentColor" />
@@ -747,8 +886,8 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
                   >
                     <button
                       type="button"
-                      onClick={() => player.playTrack(track, likedTracks)}
-                      className="tv-focusable touch-pressable flex-1 min-w-0 min-h-[48px] flex items-center gap-3.5 text-left rounded-xl px-1.5"
+                      onClick={() => player.playTrack(track, likedTracks, true)}
+                      className="tv-focusable touch-pressable flex-1 min-w-0 min-h-[52px] flex items-center gap-3.5 text-left rounded-xl px-1.5"
                     >
                       <span className="w-6 text-xs font-mono-nums text-zinc-500 text-right shrink-0">
                         {idx + 1}
@@ -760,19 +899,20 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
                         onError={(e) => {
                           (e.currentTarget as HTMLImageElement).src = GENERATED_IMAGES.yumaAudio;
                         }}
-                        className="w-11 h-11 rounded-lg object-cover bg-zinc-900 shrink-0"
+                        className="w-12 h-12 rounded-lg object-cover bg-zinc-900 shrink-0"
                       />
                       <div className="min-w-0 flex-1">
-                        <p className="text-sm font-semibold text-white truncate">{track.title}</p>
-                        <p className="text-xs text-zinc-400 truncate">{track.artist}</p>
+                        <p className="text-sm md:text-base font-semibold text-white truncate">{track.title}</p>
+                        <p className="text-xs md:text-sm text-zinc-400 truncate">{track.artist}</p>
                       </div>
                     </button>
                     <button
                       type="button"
                       onClick={() => onToggleLikeTrack(track)}
-                      className="tv-focusable touch-pressable min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-[#FF3B30]"
+                      className="tv-focusable touch-pressable min-h-[44px] px-3.5 rounded-xl flex items-center gap-1.5 text-xs font-semibold bg-[#FF3B30]/20 border border-[#FF3B30]/70 text-white shrink-0"
                     >
-                      <Heart className="w-4 h-4" fill="currentColor" />
+                      <Heart className="w-4 h-4 text-[#FF3B30]" fill="currentColor" />
+                      <span className="hidden sm:inline">Remover</span>
                     </button>
                   </div>
                 ))}
@@ -781,272 +921,714 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
           )}
         </div>
       ) : (
-        /* Discovery View */
+        /* Discovery View: Spotify / YouTube Music for Android TV */
         <div className="space-y-9">
-          {loadingDiscover && playlists.length === 0 ? (
+          {loadingDiscover && playlists.length === 0 && editorialPlaylists.length === 0 ? (
             <div className="py-12 text-center text-sm text-zinc-400">
-              A carregar playlists, artistas e álbuns internacionais...
+              A carregar destaques globais, Top 100 e novos lançamentos...
             </div>
           ) : (
             (() => {
-              const playlistsSection = visiblePlaylists.length > 0 && (
-                <section key="playlists" className="space-y-3.5">
-                  <div className="flex items-center gap-2.5">
-                    <ListMusic className="w-5 h-5 text-[#FF3B30]" />
-                    <h2 className="font-display text-xl md:text-2xl font-bold text-white tracking-tight">
-                      {searchResults ? 'Playlists Encontradas' : 'Playlists Internacionais'}
-                    </h2>
-                  </div>
+              const effectiveEditorial =
+                editorialPlaylists.length > 0 ? editorialPlaylists : playlists.slice(0, 10);
+              const effectiveTrending =
+                trendingTracks.length > 0 ? trendingTracks : topTracks.slice(0, 14);
+              const effectiveTopGlobal =
+                topGlobalTracks.length > 0 ? topGlobalTracks : topTracks.slice(0, 18);
 
-                  <div
-                    className={`grid gap-4 ${
-                      inputMode === 'tv'
-                        ? 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5'
-                        : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6'
-                    }`}
-                  >
-                    {visiblePlaylists.slice(0, 12).map((pl) => {
-                      const plLiked = likedPlaylists.some((x) => x.browseId === pl.browseId);
-                      return (
-                        <div
-                          key={pl.id}
-                          className="p-3.5 rounded-2xl bg-[#141013]/90 border border-white/[0.09] flex flex-col justify-between gap-2.5"
-                        >
-                          <button
-                            type="button"
-                            onClick={() =>
-                              openCollection({
-                                kind: 'playlist',
-                                browseId: pl.browseId,
-                                title: pl.title,
-                                subtitle: pl.subtitle,
-                                artworkUrl: pl.artworkUrl,
-                              })
-                            }
-                            className="tv-focusable touch-pressable group text-left space-y-2.5 rounded-xl"
+              const isMoodGenreFilter =
+                !searchResults &&
+                !['all', 'Destaques', 'Top Global', 'Novidades'].includes(selectedSection);
+
+              const sectionFilteredPlaylists = isMoodGenreFilter
+                ? visiblePlaylists.filter((pl) => {
+                    const tag = (pl.tag || '').toLowerCase();
+                    const title = `${pl.title} ${pl.subtitle || ''}`.toLowerCase();
+                    const target = selectedSection.toLowerCase();
+                    if (tag === target) return true;
+                    const firstWord = target.split(' ')[0];
+                    return tag.includes(firstWord) || title.includes(firstWord);
+                  })
+                : visiblePlaylists;
+
+              const displayedPlaylists =
+                sectionFilteredPlaylists.length > 0 ? sectionFilteredPlaylists : visiblePlaylists;
+
+              const editorialSection =
+                !searchResults &&
+                effectiveEditorial.length > 0 &&
+                (selectedSection === 'all' || selectedSection === 'Destaques') && (
+                  <section key="editorial" className="space-y-4">
+                    <div className="flex items-end justify-between gap-4">
+                      <div>
+                        <h2 className="font-display text-2xl md:text-3xl font-extrabold text-white tracking-tight flex items-center gap-2.5">
+                          <ListMusic className="w-6 h-6 text-[#FF3B30]" />
+                          <span>Destaques · Spotify &amp; YouTube Music</span>
+                        </h2>
+                        <p className="text-xs md:text-sm text-zinc-400 mt-1">
+                          Playlists editoriais em formato grande para navegação confortável na Android TV
+                        </p>
+                      </div>
+                    </div>
+
+                    <div data-tv-row="true" className="flex items-stretch gap-5 overflow-x-auto no-scrollbar py-2">
+                      {effectiveEditorial.map((pl) => {
+                        const plLiked = likedPlaylists.some((x) => x.browseId === pl.browseId);
+                        return (
+                          <div
+                            key={`ed-${pl.id}`}
+                            className="shrink-0 w-[268px] sm:w-[308px] lg:w-[340px] p-4 rounded-2xl bg-[#141013]/95 border border-white/[0.12] flex flex-col justify-between gap-3"
                           >
-                            <div className="relative aspect-square rounded-xl overflow-hidden bg-zinc-900">
-                              {pl.artworkUrl ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openCollection({
+                                  kind: 'playlist',
+                                  browseId: pl.browseId,
+                                  title: pl.title,
+                                  subtitle: pl.subtitle,
+                                  artworkUrl: pl.artworkUrl,
+                                })
+                              }
+                              className="tv-focusable touch-pressable group text-left space-y-3.5 rounded-xl"
+                            >
+                              <div className="relative aspect-square rounded-xl overflow-hidden bg-zinc-900 shadow-lg">
                                 <img
-                                  src={pl.artworkUrl}
+                                  src={pl.artworkUrl || GENERATED_IMAGES.yumaAudio}
                                   alt={pl.title}
                                   referrerPolicy="no-referrer"
+                                  onError={(e) => {
+                                    (e.currentTarget as HTMLImageElement).src = GENERATED_IMAGES.yumaAudio;
+                                  }}
                                   className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                                 />
-                              ) : (
-                                <div className="w-full h-full flex items-center justify-center">
-                                  <ListMusic className="w-8 h-8 text-zinc-600" />
-                                </div>
-                              )}
-                            </div>
-                            <div className="space-y-0.5">
-                              <h3 className="text-sm font-bold text-white truncate">{pl.title}</h3>
-                              <p className="text-xs text-zinc-400 truncate">
-                                {pl.subtitle || 'Playlist Global'}
-                              </p>
-                            </div>
-                          </button>
-
-                          <div className="flex items-center justify-between pt-1">
-                            <span className="text-[11px] font-mono-nums text-zinc-500">Playlist</span>
-                            <button
-                              type="button"
-                              aria-label={`Favoritar playlist ${pl.title}`}
-                              onClick={() => onToggleLikePlaylist(pl)}
-                              className={`tv-focusable touch-pressable min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center ${
-                                plLiked ? 'text-[#FF3B30]' : 'text-zinc-500 hover:text-white'
-                              }`}
-                            >
-                              <Heart className="w-4 h-4" fill={plLiked ? 'currentColor' : 'none'} />
+                              </div>
+                              <div className="space-y-1">
+                                <p className="text-xs font-mono-nums uppercase tracking-wider text-[#FF3B30] font-semibold">
+                                  {(pl.tag || 'Destaque') + ' · Playlist'}
+                                </p>
+                                <h3 className="text-base md:text-lg font-bold text-white truncate">
+                                  {pl.title}
+                                </h3>
+                                <p className="text-xs md:text-sm text-zinc-400 truncate">
+                                  {pl.subtitle || 'Seleção Global'}
+                                </p>
+                              </div>
                             </button>
+
+                            <div className="flex items-center justify-between gap-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openCollection({
+                                    kind: 'playlist',
+                                    browseId: pl.browseId,
+                                    title: pl.title,
+                                    subtitle: pl.subtitle,
+                                    artworkUrl: pl.artworkUrl,
+                                  })
+                                }
+                                className="tv-focusable touch-pressable min-h-[44px] px-4 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-xs font-bold text-white"
+                              >
+                                Abrir Lista
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={plLiked ? `Remover ${pl.title}` : `Guardar playlist ${pl.title}`}
+                                onClick={() => onToggleLikePlaylist(pl)}
+                                className={`tv-focusable touch-pressable min-h-[44px] px-3.5 rounded-xl flex items-center gap-1.5 text-xs font-semibold border ${
+                                  plLiked
+                                    ? 'bg-[#FF3B30]/20 border-[#FF3B30]/70 text-white'
+                                    : 'bg-white/[0.06] border-white/[0.08] text-zinc-300 hover:text-white'
+                                }`}
+                              >
+                                <Heart
+                                  className={`w-4 h-4 ${plLiked ? 'text-[#FF3B30]' : ''}`}
+                                  fill={plLiked ? 'currentColor' : 'none'}
+                                />
+                                <span>{plLiked ? 'Guardada' : 'Guardar'}</span>
+                              </button>
+                            </div>
                           </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
-              );
+                        );
+                      })}
+                    </div>
+                  </section>
+                );
 
-              const artistsSection = visibleArtists.length > 0 && (
-                <section key="artists" className="space-y-3.5">
-                  <div className="flex items-center gap-2.5">
-                    <UserRound className="w-5 h-5 text-[#FF3B30]" />
-                    <h2 className="font-display text-xl md:text-2xl font-bold text-white tracking-tight">
-                      {searchResults ? 'Artistas' : 'Artistas Internacionais'}
-                    </h2>
-                  </div>
-
-                  <div data-tv-row="true" className="flex items-stretch gap-4 overflow-x-auto no-scrollbar py-2">
-                    {visibleArtists.map((art) => (
+              const trendingSection =
+                !searchResults &&
+                effectiveTrending.length > 0 &&
+                (selectedSection === 'all' || selectedSection === 'Destaques') && (
+                  <section key="trending" className="space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <Music2 className="w-6 h-6 text-[#FF3B30]" />
+                        <h2 className="font-display text-2xl md:text-3xl font-bold text-white tracking-tight">
+                          Músicas do Momento
+                        </h2>
+                      </div>
                       <button
-                        key={art.id}
                         type="button"
-                        onClick={() =>
-                          openCollection({
-                            kind: 'artist',
-                            browseId: art.browseId,
-                            title: art.name,
-                            subtitle: art.subtitle,
-                            artworkUrl: art.artworkUrl,
-                          })
-                        }
-                        className="tv-focusable touch-pressable group shrink-0 w-[156px] md:w-[176px] p-3.5 rounded-2xl bg-[#141013]/90 hover:bg-[#1C161B] border border-white/[0.09] text-center space-y-3"
+                        onClick={() => player.playTrack(effectiveTrending[0], effectiveTrending, true)}
+                        className="tv-focusable touch-pressable min-h-[46px] px-6 rounded-full bg-white text-black font-bold text-sm inline-flex items-center gap-2"
                       >
-                        <div className="w-28 h-28 md:w-32 md:h-32 mx-auto rounded-full overflow-hidden bg-zinc-900 border border-white/10">
-                          {art.artworkUrl ? (
-                            <img
-                              src={art.artworkUrl}
-                              alt={art.name}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center">
-                              <UserRound className="w-8 h-8 text-zinc-600" />
-                            </div>
-                          )}
-                        </div>
-                        <div className="space-y-0.5">
-                          <h3 className="text-sm font-bold text-white truncate">{art.name}</h3>
-                          <p className="text-xs text-zinc-400 truncate">Artista</p>
-                        </div>
+                        <Play className="w-4 h-4" fill="currentColor" />
+                        <span>Reproduzir Tudo</span>
                       </button>
-                    ))}
-                  </div>
-                </section>
-              );
+                    </div>
 
-              const albumsSection = visibleAlbums.length > 0 && (
-                <section key="albums" className="space-y-3.5">
-                  <div className="flex items-center gap-2.5">
-                    <Disc3 className="w-5 h-5 text-[#FF3B30]" />
-                    <h2 className="font-display text-xl md:text-2xl font-bold text-white tracking-tight">
-                      {searchResults ? 'Álbuns do Artista / Encontrados' : 'Álbuns em Destaque'}
-                    </h2>
-                  </div>
-
-                  <div data-tv-row="true" className="flex items-stretch gap-4 overflow-x-auto no-scrollbar py-2">
-                    {visibleAlbums.map((alb) => {
-                      const albLiked = likedAlbums.some((x) => x.browseId === alb.browseId);
-                      return (
-                        <div
-                          key={alb.id}
-                          className="shrink-0 w-[170px] md:w-[190px] p-3 rounded-2xl bg-[#141013]/90 border border-white/[0.09] flex flex-col justify-between gap-2"
-                        >
-                          <button
-                            type="button"
-                            onClick={() =>
-                              openCollection({
-                                kind: 'album',
-                                browseId: alb.browseId,
-                                title: alb.title,
-                                subtitle: alb.artist,
-                                artworkUrl: alb.artworkUrl,
-                              })
-                            }
-                            className="tv-focusable touch-pressable group text-left space-y-2.5 rounded-xl"
+                    <div data-tv-row="true" className="flex items-stretch gap-5 overflow-x-auto no-scrollbar py-2">
+                      {effectiveTrending.map((track) => {
+                        const active = player.currentTrack?.id === track.id;
+                        const liked = likedTracks.some((t) => t.id === track.id);
+                        return (
+                          <div
+                            key={`tr-${track.id}`}
+                            className={`shrink-0 w-[210px] md:w-[236px] p-3.5 rounded-2xl border flex flex-col justify-between gap-3 transition-colors ${
+                              active
+                                ? 'bg-[#FF3B30]/15 border-[#FF3B30]/60'
+                                : 'bg-[#141013]/90 border-white/[0.1]'
+                            }`}
                           >
-                            <div className="aspect-square rounded-xl overflow-hidden bg-zinc-900">
-                              <img
-                                src={alb.artworkUrl}
-                                alt={alb.title}
-                                referrerPolicy="no-referrer"
-                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                              />
-                            </div>
-                            <div>
-                              <h3 className="text-sm font-bold text-white truncate">{alb.title}</h3>
-                              <p className="text-xs text-zinc-400 truncate">{alb.artist}</p>
-                            </div>
-                          </button>
-
-                          <div className="flex items-center justify-between pt-1">
-                            <span className="text-[11px] font-mono-nums text-zinc-500">Álbum</span>
                             <button
                               type="button"
-                              aria-label={`Favoritar álbum ${alb.title}`}
-                              onClick={() => onToggleLikeAlbum(alb)}
-                              className={`tv-focusable touch-pressable min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center ${
-                                albLiked ? 'text-[#FF3B30]' : 'text-zinc-500 hover:text-white'
+                              onClick={() => player.playTrack(track, effectiveTrending, true)}
+                              className="tv-focusable touch-pressable group text-left space-y-3 rounded-xl"
+                            >
+                              <div className="relative aspect-square rounded-xl overflow-hidden bg-zinc-900">
+                                <img
+                                  src={track.artworkUrl || GENERATED_IMAGES.yumaAudio}
+                                  alt={track.title}
+                                  referrerPolicy="no-referrer"
+                                  onError={(e) => {
+                                    (e.currentTarget as HTMLImageElement).src = GENERATED_IMAGES.yumaAudio;
+                                  }}
+                                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                />
+                              </div>
+                              <div className="space-y-0.5">
+                                <h3
+                                  className={`text-sm md:text-base font-bold truncate ${
+                                    active ? 'text-[#FF3B30]' : 'text-white'
+                                  }`}
+                                >
+                                  {track.title}
+                                </h3>
+                                <p className="text-xs md:text-sm text-zinc-400 truncate">{track.artist}</p>
+                              </div>
+                            </button>
+
+                            <div className="flex items-center justify-between gap-2 pt-0.5">
+                              <span className="text-xs font-mono-nums text-zinc-500">
+                                {track.durationSec > 0 ? formatDuration(track.durationSec) : 'Áudio'}
+                              </span>
+                              <button
+                                type="button"
+                                aria-label={liked ? `Remover ${track.title}` : `Guardar ${track.title}`}
+                                onClick={() => onToggleLikeTrack(track)}
+                                className={`tv-focusable touch-pressable min-h-[44px] px-3.5 rounded-xl flex items-center gap-1.5 text-xs font-semibold border ${
+                                  liked
+                                    ? 'bg-[#FF3B30]/20 border-[#FF3B30]/70 text-white'
+                                    : 'bg-white/[0.06] border-white/[0.08] text-zinc-300 hover:text-white'
+                                }`}
+                              >
+                                <Heart
+                                  className={`w-4 h-4 ${liked ? 'text-[#FF3B30]' : ''}`}
+                                  fill={liked ? 'currentColor' : 'none'}
+                                />
+                                <span>{liked ? 'Guardada' : 'Guardar'}</span>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                );
+
+              const topGlobalSection =
+                !searchResults &&
+                effectiveTopGlobal.length > 0 &&
+                (selectedSection === 'all' || selectedSection === 'Top Global') && (
+                  <section key="top-global" className="space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h2 className="font-display text-2xl md:text-3xl font-bold text-white tracking-tight flex items-center gap-2.5">
+                          <Music2 className="w-6 h-6 text-[#FF3B30]" />
+                          <span>Top Global · Chart Mundial</span>
+                        </h2>
+                        <p className="text-xs md:text-sm text-zinc-400 mt-0.5">
+                          As faixas mais ouvidas em todo o mundo · Seleção direta com o comando
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => player.playTrack(effectiveTopGlobal[0], effectiveTopGlobal, true)}
+                        className="tv-focusable touch-pressable min-h-[46px] px-6 rounded-full bg-white text-black font-bold text-sm inline-flex items-center gap-2"
+                      >
+                        <Play className="w-4 h-4" fill="currentColor" />
+                        <span>Reproduzir Top Global</span>
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                      {effectiveTopGlobal.slice(0, 15).map((track, idx) => {
+                        const active = player.currentTrack?.id === track.id;
+                        const liked = likedTracks.some((t) => t.id === track.id);
+                        return (
+                          <div
+                            key={`tg-${track.id}`}
+                            className={`flex items-center justify-between gap-2.5 p-3 rounded-2xl border transition-colors ${
+                              active
+                                ? 'bg-[#FF3B30]/15 border-[#FF3B30]/60'
+                                : 'bg-[#141013]/90 border-white/[0.1] hover:border-white/25'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => player.playTrack(track, effectiveTopGlobal, true)}
+                              className="tv-focusable touch-pressable flex-1 min-w-0 min-h-[54px] flex items-center gap-3 text-left rounded-xl px-1.5"
+                            >
+                              <span
+                                className={`w-7 text-sm font-mono-nums font-bold text-right shrink-0 ${
+                                  idx < 3 ? 'text-[#FF3B30]' : 'text-zinc-500'
+                                }`}
+                              >
+                                {String(idx + 1).padStart(2, '0')}
+                              </span>
+                              <img
+                                src={track.artworkUrl || GENERATED_IMAGES.yumaAudio}
+                                alt={track.title}
+                                referrerPolicy="no-referrer"
+                                onError={(e) => {
+                                  (e.currentTarget as HTMLImageElement).src = GENERATED_IMAGES.yumaAudio;
+                                }}
+                                className="w-12 h-12 rounded-lg object-cover bg-zinc-900 shrink-0"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <p
+                                  className={`text-sm md:text-base font-semibold truncate ${
+                                    active ? 'text-[#FF3B30]' : 'text-white'
+                                  }`}
+                                >
+                                  {track.title}
+                                </p>
+                                <p className="text-xs text-zinc-400 truncate">
+                                  {track.artist}
+                                  {track.durationSec > 0 ? ` · ${formatDuration(track.durationSec)}` : ''}
+                                </p>
+                              </div>
+                            </button>
+
+                            <button
+                              type="button"
+                              aria-label={liked ? `Remover ${track.title}` : `Guardar ${track.title}`}
+                              onClick={() => onToggleLikeTrack(track)}
+                              className={`tv-focusable touch-pressable min-h-[44px] px-3 rounded-xl flex items-center gap-1.5 text-xs font-semibold border shrink-0 ${
+                                liked
+                                  ? 'bg-[#FF3B30]/20 border-[#FF3B30]/70 text-white'
+                                  : 'bg-white/[0.06] border-white/[0.08] text-zinc-300 hover:text-white'
                               }`}
                             >
-                              <Heart className="w-4 h-4" fill={albLiked ? 'currentColor' : 'none'} />
+                              <Heart
+                                className={`w-4 h-4 ${liked ? 'text-[#FF3B30]' : ''}`}
+                                fill={liked ? 'currentColor' : 'none'}
+                              />
+                              <span className="hidden xl:inline">{liked ? 'Guardada' : 'Guardar'}</span>
                             </button>
                           </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
-              );
+                        );
+                      })}
+                    </div>
+                  </section>
+                );
 
-              const tracksSection = visibleTracks.length > 0 && (
-                <section key="tracks" className="space-y-3.5">
-                  <div className="flex items-center gap-2.5">
-                    <Music2 className="w-5 h-5 text-[#FF3B30]" />
-                    <h2 className="font-display text-xl md:text-2xl font-bold text-white tracking-tight">
-                      {searchResults ? 'Músicas' : 'Êxitos Globais (Áudio Completo)'}
-                    </h2>
-                  </div>
+              const newReleasesSection =
+                !searchResults &&
+                newReleaseTracks.length > 0 &&
+                (selectedSection === 'all' || selectedSection === 'Novidades') && (
+                  <section key="new-releases" className="space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <Disc3 className="w-6 h-6 text-[#FF3B30]" />
+                        <h2 className="font-display text-2xl md:text-3xl font-bold text-white tracking-tight">
+                          Novos Lançamentos · New Releases
+                        </h2>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => player.playTrack(newReleaseTracks[0], newReleaseTracks, true)}
+                        className="tv-focusable touch-pressable min-h-[46px] px-6 rounded-full bg-white/[0.12] border border-white/15 text-white font-semibold text-sm inline-flex items-center gap-2"
+                      >
+                        <Play className="w-4 h-4" fill="currentColor" />
+                        <span>Reproduzir Estreias</span>
+                      </button>
+                    </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                    {visibleTracks.map((track) => {
-                      const active = player.currentTrack?.id === track.id;
-                      const liked = likedTracks.some((t) => t.id === track.id);
-                      return (
-                        <div
-                          key={track.id}
-                          className={`flex items-center justify-between gap-3 p-3 rounded-2xl border transition-colors ${
-                            active
-                              ? 'bg-[#FF3B30]/15 border-[#FF3B30]/50'
-                              : 'bg-[#141013]/90 border-white/[0.09] hover:border-white/25'
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => player.playTrack(track, visibleTracks)}
-                            className="tv-focusable touch-pressable flex-1 min-w-0 min-h-[48px] flex items-center gap-3 text-left rounded-xl px-1"
+                    <div data-tv-row="true" className="flex items-stretch gap-5 overflow-x-auto no-scrollbar py-2">
+                      {newReleaseTracks.map((track) => {
+                        const active = player.currentTrack?.id === track.id;
+                        const liked = likedTracks.some((t) => t.id === track.id);
+                        return (
+                          <div
+                            key={`nr-${track.id}`}
+                            className={`shrink-0 w-[210px] md:w-[236px] p-3.5 rounded-2xl border flex flex-col justify-between gap-3 transition-colors ${
+                              active
+                                ? 'bg-[#FF3B30]/15 border-[#FF3B30]/60'
+                                : 'bg-[#141013]/90 border-white/[0.1]'
+                            }`}
                           >
+                            <button
+                              type="button"
+                              onClick={() => player.playTrack(track, newReleaseTracks, true)}
+                              className="tv-focusable touch-pressable group text-left space-y-3 rounded-xl"
+                            >
+                              <div className="relative aspect-square rounded-xl overflow-hidden bg-zinc-900">
+                                <img
+                                  src={track.artworkUrl || GENERATED_IMAGES.yumaAudio}
+                                  alt={track.title}
+                                  referrerPolicy="no-referrer"
+                                  onError={(e) => {
+                                    (e.currentTarget as HTMLImageElement).src = GENERATED_IMAGES.yumaAudio;
+                                  }}
+                                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                />
+                              </div>
+                              <div className="space-y-0.5">
+                                <p className="text-xs font-mono-nums uppercase tracking-wider text-[#FF3B30] font-semibold">
+                                  Novo Lançamento
+                                </p>
+                                <h3
+                                  className={`text-sm md:text-base font-bold truncate ${
+                                    active ? 'text-[#FF3B30]' : 'text-white'
+                                  }`}
+                                >
+                                  {track.title}
+                                </h3>
+                                <p className="text-xs md:text-sm text-zinc-400 truncate">{track.artist}</p>
+                              </div>
+                            </button>
+
+                            <div className="flex items-center justify-between gap-2 pt-0.5">
+                              <span className="text-xs font-mono-nums text-zinc-500">
+                                {track.durationSec > 0 ? formatDuration(track.durationSec) : 'Single'}
+                              </span>
+                              <button
+                                type="button"
+                                aria-label={liked ? `Remover ${track.title}` : `Guardar ${track.title}`}
+                                onClick={() => onToggleLikeTrack(track)}
+                                className={`tv-focusable touch-pressable min-h-[44px] px-3.5 rounded-xl flex items-center gap-1.5 text-xs font-semibold border ${
+                                  liked
+                                    ? 'bg-[#FF3B30]/20 border-[#FF3B30]/70 text-white'
+                                    : 'bg-white/[0.06] border-white/[0.08] text-zinc-300 hover:text-white'
+                                }`}
+                              >
+                                <Heart
+                                  className={`w-4 h-4 ${liked ? 'text-[#FF3B30]' : ''}`}
+                                  fill={liked ? 'currentColor' : 'none'}
+                                />
+                                <span>{liked ? 'Guardada' : 'Guardar'}</span>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                );
+
+              const playlistsSection =
+                displayedPlaylists.length > 0 &&
+                (searchResults || selectedSection === 'all' || isMoodGenreFilter) && (
+                  <section key="playlists" className="space-y-4">
+                    <div className="flex items-center gap-2.5">
+                      <ListMusic className="w-6 h-6 text-[#FF3B30]" />
+                      <h2 className="font-display text-2xl md:text-3xl font-bold text-white tracking-tight">
+                        {searchResults
+                          ? 'Playlists Encontradas'
+                          : isMoodGenreFilter
+                            ? `Playlists · ${selectedSection}`
+                            : 'Playlists Internacionais'}
+                      </h2>
+                    </div>
+
+                    <div
+                      data-tv-row={!searchResults && !isMoodGenreFilter ? 'true' : undefined}
+                      className={
+                        searchResults || isMoodGenreFilter
+                          ? 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5'
+                          : 'flex items-stretch gap-5 overflow-x-auto no-scrollbar py-2'
+                      }
+                    >
+                      {displayedPlaylists.slice(0, 16).map((pl) => {
+                        const plLiked = likedPlaylists.some((x) => x.browseId === pl.browseId);
+                        return (
+                          <div
+                            key={pl.id}
+                            className={`${
+                              searchResults || isMoodGenreFilter ? '' : 'shrink-0 w-[216px] md:w-[244px]'
+                            } p-4 rounded-2xl bg-[#141013]/90 border border-white/[0.1] flex flex-col justify-between gap-3`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openCollection({
+                                  kind: 'playlist',
+                                  browseId: pl.browseId,
+                                  title: pl.title,
+                                  subtitle: pl.subtitle,
+                                  artworkUrl: pl.artworkUrl,
+                                })
+                              }
+                              className="tv-focusable touch-pressable group text-left space-y-3 rounded-xl"
+                            >
+                              <div className="relative aspect-square rounded-xl overflow-hidden bg-zinc-900">
+                                <img
+                                  src={pl.artworkUrl || GENERATED_IMAGES.yumaAudio}
+                                  alt={pl.title}
+                                  referrerPolicy="no-referrer"
+                                  onError={(e) => {
+                                    (e.currentTarget as HTMLImageElement).src = GENERATED_IMAGES.yumaAudio;
+                                  }}
+                                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                />
+                              </div>
+                              <div className="space-y-0.5">
+                                {pl.tag && (
+                                  <p className="text-[11px] font-mono-nums uppercase tracking-wider text-[#FF3B30] font-semibold">
+                                    {pl.tag}
+                                  </p>
+                                )}
+                                <h3 className="text-sm md:text-base font-bold text-white truncate">{pl.title}</h3>
+                                <p className="text-xs md:text-sm text-zinc-400 truncate">
+                                  {pl.subtitle || 'Playlist Global'}
+                                </p>
+                              </div>
+                            </button>
+
+                            <div className="flex items-center justify-between gap-2 pt-1">
+                              <span className="text-xs font-mono-nums text-zinc-500">Playlist</span>
+                              <button
+                                type="button"
+                                aria-label={plLiked ? `Remover ${pl.title}` : `Guardar playlist ${pl.title}`}
+                                onClick={() => onToggleLikePlaylist(pl)}
+                                className={`tv-focusable touch-pressable min-h-[44px] px-3.5 rounded-xl flex items-center gap-1.5 text-xs font-semibold border ${
+                                  plLiked
+                                    ? 'bg-[#FF3B30]/20 border-[#FF3B30]/70 text-white'
+                                    : 'bg-white/[0.06] border-white/[0.08] text-zinc-300 hover:text-white'
+                                }`}
+                              >
+                                <Heart
+                                  className={`w-4 h-4 ${plLiked ? 'text-[#FF3B30]' : ''}`}
+                                  fill={plLiked ? 'currentColor' : 'none'}
+                                />
+                                <span>{plLiked ? 'Guardada' : 'Guardar'}</span>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                );
+
+              const artistsSection =
+                visibleArtists.length > 0 && (searchResults || selectedSection === 'all') && (
+                  <section key="artists" className="space-y-4">
+                    <div className="flex items-center gap-2.5">
+                      <UserRound className="w-6 h-6 text-[#FF3B30]" />
+                      <h2 className="font-display text-2xl md:text-3xl font-bold text-white tracking-tight">
+                        {searchResults ? 'Artistas' : 'Artistas Internacionais'}
+                      </h2>
+                    </div>
+
+                    <div data-tv-row="true" className="flex items-stretch gap-5 overflow-x-auto no-scrollbar py-2">
+                      {visibleArtists.map((art) => (
+                        <button
+                          key={art.id}
+                          type="button"
+                          onClick={() =>
+                            openCollection({
+                              kind: 'artist',
+                              browseId: art.browseId,
+                              title: art.name,
+                              subtitle: art.subtitle,
+                              artworkUrl: art.artworkUrl,
+                            })
+                          }
+                          className="tv-focusable touch-pressable group shrink-0 w-[178px] md:w-[202px] p-4 rounded-2xl bg-[#141013]/90 hover:bg-[#1C161B] border border-white/[0.1] text-center space-y-3"
+                        >
+                          <div className="w-32 h-32 md:w-36 md:h-36 mx-auto rounded-full overflow-hidden bg-zinc-900 border border-white/10">
                             <img
-                              src={track.artworkUrl || GENERATED_IMAGES.yumaAudio}
-                              alt={track.title}
+                              src={art.artworkUrl || GENERATED_IMAGES.yumaAudio}
+                              alt={art.name}
                               referrerPolicy="no-referrer"
                               onError={(e) => {
                                 (e.currentTarget as HTMLImageElement).src = GENERATED_IMAGES.yumaAudio;
                               }}
-                              className="w-12 h-12 rounded-lg object-cover bg-zinc-900 shrink-0"
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                             />
-                            <div className="min-w-0 flex-1">
-                              <p
-                                className={`text-sm font-semibold truncate ${
-                                  active ? 'text-[#FF3B30]' : 'text-white'
+                          </div>
+                          <div className="space-y-0.5">
+                            <h3 className="text-sm md:text-base font-bold text-white truncate">{art.name}</h3>
+                            <p className="text-xs text-zinc-400 truncate">Artista</p>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                );
+
+              const albumsSection =
+                visibleAlbums.length > 0 && (searchResults || selectedSection === 'all') && (
+                  <section key="albums" className="space-y-4">
+                    <div className="flex items-center gap-2.5">
+                      <Disc3 className="w-6 h-6 text-[#FF3B30]" />
+                      <h2 className="font-display text-2xl md:text-3xl font-bold text-white tracking-tight">
+                        {searchResults ? 'Álbuns do Artista / Encontrados' : 'Álbuns em Destaque'}
+                      </h2>
+                    </div>
+
+                    <div data-tv-row="true" className="flex items-stretch gap-5 overflow-x-auto no-scrollbar py-2">
+                      {visibleAlbums.map((alb) => {
+                        const albLiked = likedAlbums.some((x) => x.browseId === alb.browseId);
+                        return (
+                          <div
+                            key={alb.id}
+                            className="shrink-0 w-[204px] md:w-[230px] p-3.5 rounded-2xl bg-[#141013]/90 border border-white/[0.1] flex flex-col justify-between gap-3"
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openCollection({
+                                  kind: 'album',
+                                  browseId: alb.browseId,
+                                  title: alb.title,
+                                  subtitle: alb.artist,
+                                  artworkUrl: alb.artworkUrl,
+                                })
+                              }
+                              className="tv-focusable touch-pressable group text-left space-y-3 rounded-xl"
+                            >
+                              <div className="aspect-square rounded-xl overflow-hidden bg-zinc-900">
+                                <img
+                                  src={alb.artworkUrl || GENERATED_IMAGES.yumaAudio}
+                                  alt={alb.title}
+                                  referrerPolicy="no-referrer"
+                                  onError={(e) => {
+                                    (e.currentTarget as HTMLImageElement).src = GENERATED_IMAGES.yumaAudio;
+                                  }}
+                                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                />
+                              </div>
+                              <div>
+                                <h3 className="text-sm md:text-base font-bold text-white truncate">{alb.title}</h3>
+                                <p className="text-xs md:text-sm text-zinc-400 truncate">{alb.artist}</p>
+                              </div>
+                            </button>
+
+                            <div className="flex items-center justify-between gap-2 pt-1">
+                              <span className="text-xs font-mono-nums text-zinc-500">Álbum</span>
+                              <button
+                                type="button"
+                                aria-label={albLiked ? `Remover ${alb.title}` : `Guardar álbum ${alb.title}`}
+                                onClick={() => onToggleLikeAlbum(alb)}
+                                className={`tv-focusable touch-pressable min-h-[44px] px-3.5 rounded-xl flex items-center gap-1.5 text-xs font-semibold border ${
+                                  albLiked
+                                    ? 'bg-[#FF3B30]/20 border-[#FF3B30]/70 text-white'
+                                    : 'bg-white/[0.06] border-white/[0.08] text-zinc-300 hover:text-white'
                                 }`}
                               >
-                                {track.title}
-                              </p>
-                              <p className="text-xs text-zinc-400 truncate">
-                                {track.artist}
-                                {track.durationSec > 0 ? ` · ${formatDuration(track.durationSec)}` : ''}
-                              </p>
+                                <Heart
+                                  className={`w-4 h-4 ${albLiked ? 'text-[#FF3B30]' : ''}`}
+                                  fill={albLiked ? 'currentColor' : 'none'}
+                                />
+                                <span>{albLiked ? 'Guardado' : 'Guardar'}</span>
+                              </button>
                             </div>
-                          </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                );
 
-                          <button
-                            type="button"
-                            aria-label={`Favoritar ${track.title}`}
-                            onClick={() => onToggleLikeTrack(track)}
-                            className={`tv-focusable touch-pressable min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center shrink-0 ${
-                              liked ? 'text-[#FF3B30]' : 'text-zinc-500 hover:text-white'
+              const tracksSection =
+                (searchResults || (effectiveTrending.length === 0 && effectiveTopGlobal.length === 0)) &&
+                visibleTracks.length > 0 && (
+                  <section key="tracks" className="space-y-4">
+                    <div className="flex items-center gap-2.5">
+                      <Music2 className="w-6 h-6 text-[#FF3B30]" />
+                      <h2 className="font-display text-2xl md:text-3xl font-bold text-white tracking-tight">
+                        {searchResults ? 'Músicas' : 'Êxitos Globais (Áudio Completo)'}
+                      </h2>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {visibleTracks.map((track) => {
+                        const active = player.currentTrack?.id === track.id;
+                        const liked = likedTracks.some((t) => t.id === track.id);
+                        return (
+                          <div
+                            key={track.id}
+                            className={`flex items-center justify-between gap-3 p-3 rounded-2xl border transition-colors ${
+                              active
+                                ? 'bg-[#FF3B30]/15 border-[#FF3B30]/50'
+                                : 'bg-[#141013]/90 border-white/[0.09] hover:border-white/25'
                             }`}
                           >
-                            <Heart className="w-4 h-4" fill={liked ? 'currentColor' : 'none'} />
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
-              );
+                            <button
+                              type="button"
+                              onClick={() => player.playTrack(track, visibleTracks, true)}
+                              className="tv-focusable touch-pressable flex-1 min-w-0 min-h-[52px] flex items-center gap-3 text-left rounded-xl px-1"
+                            >
+                              <img
+                                src={track.artworkUrl || GENERATED_IMAGES.yumaAudio}
+                                alt={track.title}
+                                referrerPolicy="no-referrer"
+                                onError={(e) => {
+                                  (e.currentTarget as HTMLImageElement).src = GENERATED_IMAGES.yumaAudio;
+                                }}
+                                className="w-12 h-12 rounded-lg object-cover bg-zinc-900 shrink-0"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <p
+                                  className={`text-sm md:text-base font-semibold truncate ${
+                                    active ? 'text-[#FF3B30]' : 'text-white'
+                                  }`}
+                                >
+                                  {track.title}
+                                </p>
+                                <p className="text-xs md:text-sm text-zinc-400 truncate">
+                                  {track.artist}
+                                  {track.durationSec > 0 ? ` · ${formatDuration(track.durationSec)}` : ''}
+                                </p>
+                              </div>
+                            </button>
+
+                            <button
+                              type="button"
+                              aria-label={liked ? `Remover ${track.title}` : `Guardar ${track.title}`}
+                              onClick={() => onToggleLikeTrack(track)}
+                              className={`tv-focusable touch-pressable min-h-[44px] px-3.5 rounded-xl flex items-center gap-1.5 text-xs font-semibold border shrink-0 ${
+                                liked
+                                  ? 'bg-[#FF3B30]/20 border-[#FF3B30]/70 text-white'
+                                  : 'bg-white/[0.06] border-white/[0.08] text-zinc-300 hover:text-white'
+                              }`}
+                            >
+                              <Heart
+                                className={`w-4 h-4 ${liked ? 'text-[#FF3B30]' : ''}`}
+                                fill={liked ? 'currentColor' : 'none'}
+                              />
+                              <span className="hidden sm:inline">{liked ? 'Guardada' : 'Guardar'}</span>
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                );
 
               return searchResults ? (
                 <>
@@ -1057,6 +1639,10 @@ export const YumaMusicSection: React.FC<YumaMusicSectionProps> = ({
                 </>
               ) : (
                 <>
+                  {editorialSection}
+                  {trendingSection}
+                  {topGlobalSection}
+                  {newReleasesSection}
                   {playlistsSection}
                   {artistsSection}
                   {albumsSection}
@@ -1166,7 +1752,7 @@ export const SpotifyNowPlayingDock: React.FC<{
               max={player.duration || currentTrack.durationSec || 200}
               value={player.currentTime}
               onChange={(e) => player.seekTo(Number(e.target.value))}
-              className="flex-1 accent-[#FF3B30] cursor-pointer h-1.5"
+              className="tv-focusable flex-1 accent-[#FF3B30] cursor-pointer h-2.5 rounded-full"
             />
             <span className="text-[11px] font-mono-nums text-zinc-400 w-9">
               {formatDuration(player.duration || currentTrack.durationSec)}
@@ -1189,22 +1775,25 @@ export const SpotifyNowPlayingDock: React.FC<{
 
           <button
             type="button"
-            aria-label="Favoritar faixa atual"
+            aria-label={isLiked ? 'Remover faixa atual dos favoritos' : 'Guardar faixa atual'}
             onClick={() => onToggleLike(currentTrack)}
-            className={`tv-focusable touch-pressable min-h-[42px] min-w-[42px] rounded-xl flex items-center justify-center ${
-              isLiked ? 'text-[#FF3B30]' : 'text-zinc-400 hover:text-white'
+            className={`tv-focusable touch-pressable min-h-[44px] px-3 rounded-xl flex items-center gap-1.5 text-xs font-semibold border ${
+              isLiked
+                ? 'bg-[#FF3B30]/20 border-[#FF3B30]/70 text-white'
+                : 'bg-white/[0.06] border-white/[0.08] text-zinc-300 hover:text-white'
             }`}
           >
-            <Heart className="w-4 h-4" fill={isLiked ? 'currentColor' : 'none'} />
+            <Heart className={`w-4 h-4 ${isLiked ? 'text-[#FF3B30]' : ''}`} fill={isLiked ? 'currentColor' : 'none'} />
+            <span className="hidden lg:inline">{isLiked ? 'Guardada' : 'Guardar'}</span>
           </button>
 
           <button
             type="button"
             onClick={() => player.setNowPlayingOpen(true)}
-            className="tv-focusable touch-pressable min-h-[42px] px-3.5 rounded-xl bg-white/[0.08] border border-white/15 text-xs font-semibold text-white flex items-center gap-2"
+            className="tv-focusable touch-pressable min-h-[44px] px-3.5 rounded-xl bg-white/[0.08] border border-white/15 text-xs font-semibold text-white flex items-center gap-2"
           >
             <Mic2 className="w-4 h-4 text-[#FF3B30]" />
-            <span className="hidden md:inline">Letra</span>
+            <span className="hidden md:inline">Expandir · Letra</span>
           </button>
         </div>
       </div>
@@ -1214,21 +1803,21 @@ export const SpotifyNowPlayingDock: React.FC<{
           data-tv-modal="true"
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 bg-black/95 backdrop-blur-2xl overflow-y-auto sleek-scroll"
+          className="fixed inset-0 z-50 cinema-red-bg animate-slide-up-fullscreen overflow-y-auto sleek-scroll"
         >
           <div className="max-w-6xl mx-auto px-5 md:px-10 py-6 space-y-6">
-            <div className="flex items-center justify-between">
+            <div data-tv-row="true" className="flex items-center justify-between gap-4">
               <div className="text-xs font-mono-nums text-zinc-400">
-                {player.streamEngine} · Áudio Completo
+                {player.streamEngine} · Leitor em Ecrã Inteiro
               </div>
               <button
                 type="button"
                 data-tv-autofocus="true"
                 onClick={() => player.setNowPlayingOpen(false)}
-                className="tv-focusable touch-pressable min-h-[44px] px-4 rounded-xl bg-white/[0.1] border border-white/15 text-white text-sm font-semibold flex items-center gap-2"
+                className="tv-focusable touch-pressable min-h-[48px] px-5 rounded-full bg-white/[0.12] border border-white/20 text-white text-sm font-bold flex items-center gap-2"
               >
-                <ChevronDown className="w-4 h-4" />
-                <span>Voltar</span>
+                <ChevronDown className="w-5 h-5" />
+                <span>Voltar · Mini Player</span>
               </button>
             </div>
 
@@ -1236,9 +1825,12 @@ export const SpotifyNowPlayingDock: React.FC<{
               <div className="lg:col-span-5 space-y-5">
                 <div className="aspect-square max-w-sm mx-auto rounded-2xl overflow-hidden bg-zinc-900 border border-white/15 shadow-2xl">
                   <img
-                    src={currentTrack.artworkUrl}
+                    src={currentTrack.artworkUrl || GENERATED_IMAGES.yumaAudio}
                     alt={currentTrack.title}
                     referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      (e.currentTarget as HTMLImageElement).src = GENERATED_IMAGES.yumaAudio;
+                    }}
                     className="w-full h-full object-cover"
                   />
                 </div>
@@ -1263,18 +1855,19 @@ export const SpotifyNowPlayingDock: React.FC<{
                     </span>
                     <input
                       type="range"
+                      aria-label="Progresso da música em ecrã inteiro"
                       min={0}
                       max={player.duration || currentTrack.durationSec || 200}
                       value={player.currentTime}
                       onChange={(e) => player.seekTo(Number(e.target.value))}
-                      className="flex-1 accent-[#FF3B30] cursor-pointer h-2"
+                      className="tv-focusable flex-1 accent-[#FF3B30] cursor-pointer h-3 rounded-full"
                     />
                     <span className="text-xs font-mono-nums text-zinc-400 w-10">
                       {formatDuration(player.duration || currentTrack.durationSec)}
                     </span>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div data-tv-row="true" className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
                       <button
                         type="button"
@@ -1304,12 +1897,25 @@ export const SpotifyNowPlayingDock: React.FC<{
                       </button>
                     </div>
 
+                    <button
+                      type="button"
+                      onClick={() => onToggleLike(currentTrack)}
+                      className={`tv-focusable touch-pressable min-h-[48px] px-4 rounded-xl border text-sm font-semibold flex items-center gap-2 ${
+                        isLiked
+                          ? 'bg-[#FF3B30]/20 border-[#FF3B30] text-white'
+                          : 'bg-white/[0.08] border-white/15 text-zinc-200 hover:text-white'
+                      }`}
+                    >
+                      <Heart className={`w-4 h-4 ${isLiked ? 'text-[#FF3B30]' : ''}`} fill={isLiked ? 'currentColor' : 'none'} />
+                      <span>{isLiked ? 'Guardada' : 'Guardar'}</span>
+                    </button>
+
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
                         aria-label="Baixar volume"
                         onClick={() => player.setVolume(Math.max(0, Number((player.volume - 0.1).toFixed(2))))}
-                        className="tv-focusable touch-pressable min-h-[42px] min-w-[42px] rounded-xl bg-white/[0.08] text-white flex items-center justify-center"
+                        className="tv-focusable touch-pressable min-h-[44px] min-w-[44px] rounded-xl bg-white/[0.08] text-white flex items-center justify-center"
                       >
                         <Minus className="w-4 h-4" />
                       </button>
@@ -1320,7 +1926,7 @@ export const SpotifyNowPlayingDock: React.FC<{
                         type="button"
                         aria-label="Aumentar volume"
                         onClick={() => player.setVolume(Math.min(1, Number((player.volume + 0.1).toFixed(2))))}
-                        className="tv-focusable touch-pressable min-h-[42px] min-w-[42px] rounded-xl bg-white/[0.08] text-white flex items-center justify-center"
+                        className="tv-focusable touch-pressable min-h-[44px] min-w-[44px] rounded-xl bg-white/[0.08] text-white flex items-center justify-center"
                       >
                         <Plus className="w-4 h-4" />
                       </button>

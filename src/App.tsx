@@ -19,7 +19,6 @@ import {
   loadAddons,
   loadDebridConfig,
   loadFavoriteChannels,
-  loadInitialInputMode,
   loadLikedAlbums,
   loadLikedPlaylists,
   loadLikedTracks,
@@ -28,7 +27,6 @@ import {
   saveAddons,
   saveDebridConfig,
   saveFavoriteChannels,
-  saveInputMode,
   saveLikedAlbums,
   saveLikedPlaylists,
   saveLikedTracks,
@@ -51,7 +49,6 @@ import { UnifiedSearchModal } from './components/UnifiedSearchModal';
 import type {
   AppTab,
   EpisodeItem,
-  InputMode,
   LiveChannel,
   MediaCatalogItem,
   MusicAlbum,
@@ -72,36 +69,45 @@ interface CategoryChip {
 
 const MOVIE_CATEGORIES: CategoryChip[] = [
   { id: 'all', label: 'Todos', addonUrl: CINEMETA_ENDPOINT, catalogId: 'top' },
-  { id: 'nfx', label: 'Netflix', addonUrl: STREAMING_CATALOGS_ENDPOINT, catalogId: 'nfx' },
-  { id: 'atp', label: 'Apple TV+', addonUrl: STREAMING_CATALOGS_ENDPOINT, catalogId: 'atp' },
-  { id: 'amp', label: 'Prime Video', addonUrl: STREAMING_CATALOGS_ENDPOINT, catalogId: 'amp' },
-  { id: 'dnp', label: 'Disney+', addonUrl: STREAMING_CATALOGS_ENDPOINT, catalogId: 'dnp' },
-  { id: 'hbm', label: 'HBO Max', addonUrl: STREAMING_CATALOGS_ENDPOINT, catalogId: 'hbm' },
   { id: 'top', label: 'Populares', addonUrl: CINEMETA_ENDPOINT, catalogId: 'top' },
+  { id: 'trending', label: 'Em Alta · Estreias', addonUrl: CINEMETA_ENDPOINT, catalogId: 'year' },
   { id: 'imdb', label: 'Melhor Classificados', addonUrl: CINEMETA_ENDPOINT, catalogId: 'imdbRating' },
-  { id: 'action', label: 'Ação', addonUrl: CINEMETA_ENDPOINT, catalogId: 'top', genre: 'Action' },
-  { id: 'scifi', label: 'Ficção Científica', addonUrl: CINEMETA_ENDPOINT, catalogId: 'top', genre: 'Sci-Fi' },
-  { id: 'drama', label: 'Drama', addonUrl: CINEMETA_ENDPOINT, catalogId: 'top', genre: 'Drama' },
-  { id: 'comedy', label: 'Comédia', addonUrl: CINEMETA_ENDPOINT, catalogId: 'top', genre: 'Comedy' },
-  { id: 'horror', label: 'Terror', addonUrl: CINEMETA_ENDPOINT, catalogId: 'top', genre: 'Horror' },
-  { id: 'anim', label: 'Animação', addonUrl: CINEMETA_ENDPOINT, catalogId: 'top', genre: 'Animation' },
-];
-
-const SERIES_CATEGORIES: CategoryChip[] = [
-  { id: 'all', label: 'Todas', addonUrl: CINEMETA_ENDPOINT, catalogId: 'top' },
   { id: 'nfx', label: 'Netflix', addonUrl: STREAMING_CATALOGS_ENDPOINT, catalogId: 'nfx' },
   { id: 'atp', label: 'Apple TV+', addonUrl: STREAMING_CATALOGS_ENDPOINT, catalogId: 'atp' },
   { id: 'amp', label: 'Prime Video', addonUrl: STREAMING_CATALOGS_ENDPOINT, catalogId: 'amp' },
   { id: 'dnp', label: 'Disney+', addonUrl: STREAMING_CATALOGS_ENDPOINT, catalogId: 'dnp' },
   { id: 'hbm', label: 'HBO Max', addonUrl: STREAMING_CATALOGS_ENDPOINT, catalogId: 'hbm' },
-  { id: 'top', label: 'Populares', addonUrl: CINEMETA_ENDPOINT, catalogId: 'top' },
-  { id: 'imdb', label: 'Melhor Classificadas', addonUrl: CINEMETA_ENDPOINT, catalogId: 'imdbRating' },
-  { id: 'action', label: 'Ação & Aventura', addonUrl: CINEMETA_ENDPOINT, catalogId: 'top', genre: 'Action' },
+  { id: 'action', label: 'Ação', addonUrl: CINEMETA_ENDPOINT, catalogId: 'top', genre: 'Action' },
+  { id: 'thriller', label: 'Suspense & Thriller', addonUrl: CINEMETA_ENDPOINT, catalogId: 'top', genre: 'Thriller' },
   { id: 'scifi', label: 'Ficção Científica', addonUrl: CINEMETA_ENDPOINT, catalogId: 'top', genre: 'Sci-Fi' },
   { id: 'drama', label: 'Drama', addonUrl: CINEMETA_ENDPOINT, catalogId: 'top', genre: 'Drama' },
   { id: 'crime', label: 'Crime & Mistério', addonUrl: CINEMETA_ENDPOINT, catalogId: 'top', genre: 'Crime' },
   { id: 'comedy', label: 'Comédia', addonUrl: CINEMETA_ENDPOINT, catalogId: 'top', genre: 'Comedy' },
+  { id: 'romance', label: 'Romance', addonUrl: CINEMETA_ENDPOINT, catalogId: 'top', genre: 'Romance' },
+  { id: 'horror', label: 'Terror', addonUrl: CINEMETA_ENDPOINT, catalogId: 'top', genre: 'Horror' },
   { id: 'anim', label: 'Animação', addonUrl: CINEMETA_ENDPOINT, catalogId: 'top', genre: 'Animation' },
+  { id: 'doc', label: 'Documentários', addonUrl: CINEMETA_ENDPOINT, catalogId: 'top', genre: 'Documentary' },
+];
+
+const SERIES_CATEGORIES: CategoryChip[] = [
+  { id: 'all', label: 'Todas', addonUrl: CINEMETA_ENDPOINT, catalogId: 'top' },
+  { id: 'top', label: 'Populares', addonUrl: CINEMETA_ENDPOINT, catalogId: 'top' },
+  { id: 'trending', label: 'Em Alta · Novos Episódios', addonUrl: CINEMETA_ENDPOINT, catalogId: 'last-videos' },
+  { id: 'imdb', label: 'Melhor Classificadas', addonUrl: CINEMETA_ENDPOINT, catalogId: 'imdbRating' },
+  { id: 'nfx', label: 'Netflix', addonUrl: STREAMING_CATALOGS_ENDPOINT, catalogId: 'nfx' },
+  { id: 'atp', label: 'Apple TV+', addonUrl: STREAMING_CATALOGS_ENDPOINT, catalogId: 'atp' },
+  { id: 'amp', label: 'Prime Video', addonUrl: STREAMING_CATALOGS_ENDPOINT, catalogId: 'amp' },
+  { id: 'dnp', label: 'Disney+', addonUrl: STREAMING_CATALOGS_ENDPOINT, catalogId: 'dnp' },
+  { id: 'hbm', label: 'HBO Max', addonUrl: STREAMING_CATALOGS_ENDPOINT, catalogId: 'hbm' },
+  { id: 'action', label: 'Ação & Aventura', addonUrl: CINEMETA_ENDPOINT, catalogId: 'top', genre: 'Action' },
+  { id: 'thriller', label: 'Suspense & Thriller', addonUrl: CINEMETA_ENDPOINT, catalogId: 'top', genre: 'Thriller' },
+  { id: 'scifi', label: 'Ficção Científica', addonUrl: CINEMETA_ENDPOINT, catalogId: 'top', genre: 'Sci-Fi' },
+  { id: 'drama', label: 'Drama', addonUrl: CINEMETA_ENDPOINT, catalogId: 'top', genre: 'Drama' },
+  { id: 'crime', label: 'Crime & Mistério', addonUrl: CINEMETA_ENDPOINT, catalogId: 'top', genre: 'Crime' },
+  { id: 'comedy', label: 'Comédia', addonUrl: CINEMETA_ENDPOINT, catalogId: 'top', genre: 'Comedy' },
+  { id: 'romance', label: 'Romance', addonUrl: CINEMETA_ENDPOINT, catalogId: 'top', genre: 'Romance' },
+  { id: 'anim', label: 'Animação', addonUrl: CINEMETA_ENDPOINT, catalogId: 'top', genre: 'Animation' },
+  { id: 'doc', label: 'Documentários', addonUrl: CINEMETA_ENDPOINT, catalogId: 'top', genre: 'Documentary' },
 ];
 
 async function fetchCatalog(
@@ -118,7 +124,6 @@ async function fetchCatalog(
 }
 
 export default function App() {
-  const [inputMode, setInputMode] = useState<InputMode>(loadInitialInputMode);
   const [activeTab, setActiveTab] = useState<AppTab>('home');
   const [showMyListOnly, setShowMyListOnly] = useState(false);
   const [favFilter, setFavFilter] = useState<
@@ -143,12 +148,17 @@ export default function App() {
   const [loadingLive, setLoadingLive] = useState(true);
   const [liveError, setLiveError] = useState<string | null>(null);
   const [selectedLiveChannelId, setSelectedLiveChannelId] = useState<string | null>(null);
+  const [livePauseSignalNonce, setLivePauseSignalNonce] = useState(0);
 
-  // Music Discovery (100% YouTube Music International)
+  // Music Discovery (100% YouTube Music International + Spotify/YTM Highlights)
+  const [musicEditorialPlaylists, setMusicEditorialPlaylists] = useState<MusicPlaylist[]>([]);
   const [musicPlaylists, setMusicPlaylists] = useState<MusicPlaylist[]>([]);
   const [musicArtists, setMusicArtists] = useState<MusicArtist[]>([]);
   const [musicAlbums, setMusicAlbums] = useState<MusicAlbum[]>([]);
   const [musicTopTracks, setMusicTopTracks] = useState<MusicTrack[]>([]);
+  const [musicTrendingTracks, setMusicTrendingTracks] = useState<MusicTrack[]>([]);
+  const [musicTopGlobalTracks, setMusicTopGlobalTracks] = useState<MusicTrack[]>([]);
+  const [musicNewReleaseTracks, setMusicNewReleaseTracks] = useState<MusicTrack[]>([]);
   const [loadingMusic, setLoadingMusic] = useState(true);
   const [pendingMusicBrowse, setPendingMusicBrowse] = useState<{
     kind: 'playlist' | 'artist' | 'album';
@@ -171,7 +181,13 @@ export default function App() {
   const [focusManualNonce, setFocusManualNonce] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
 
-  const musicPlayer = useYumaMusicPlayer();
+  // Strict audio exclusivity: only ONE audio engine (Music OR TV/Radio OR Movie/Series) can play at a time
+  const claimMusicAudioFocus = useCallback(() => {
+    setActivePlayback(null);
+    setLivePauseSignalNonce((n) => n + 1);
+  }, []);
+
+  const musicPlayer = useYumaMusicPlayer({ onAudioFocusClaim: claimMusicAudioFocus });
   const musicBackRef = useRef<(() => boolean) | null>(null);
 
   const claimVideoAudioFocus = useCallback(() => {
@@ -189,7 +205,6 @@ export default function App() {
           : `tab:${activeTab}:${showMyListOnly}`;
 
   useTvDpadNavigation({
-    inputMode,
     activeScopeKey,
     onMediaPlayPause: () => {
       if (musicPlayer.currentTrack) musicPlayer.togglePlayPause();
@@ -210,12 +225,6 @@ export default function App() {
       else if (activeTab !== 'home') setActiveTab('home');
     },
   });
-
-  const handleToggleInputMode = () => {
-    const next: InputMode = inputMode === 'tv' ? 'tablet' : 'tv';
-    setInputMode(next);
-    saveInputMode(next);
-  };
 
   const loadLiveChannels = useCallback(async (forceRefresh = false) => {
     setLoadingLive(true);
@@ -239,10 +248,14 @@ export default function App() {
     try {
       const resp = await fetch('/api/music/discover');
       const data = await resp.json();
+      setMusicEditorialPlaylists(data.editorialPlaylists || []);
       setMusicPlaylists(data.playlists || []);
       setMusicArtists(data.artists || []);
       setMusicAlbums(data.albums || []);
       setMusicTopTracks(data.topTracks || []);
+      setMusicTrendingTracks(data.trendingTracks || data.topTracks || []);
+      setMusicTopGlobalTracks(data.topGlobalTracks || []);
+      setMusicNewReleaseTracks(data.newReleaseTracks || []);
     } catch {
       // Ignore transient network failure
     } finally {
@@ -251,29 +264,57 @@ export default function App() {
   }, []);
 
   const loadAllCatalogs = useCallback(async () => {
-    const movEntries = await Promise.allSettled(
-      MOVIE_CATEGORIES.filter((c) => c.id !== 'all').map(async (cat) => ({
-        id: cat.id,
-        items: await fetchCatalog(cat.addonUrl, 'movie', cat.catalogId, cat.genre),
-      }))
-    );
-    const movMap: Record<string, MediaCatalogItem[]> = {};
-    for (const r of movEntries) {
-      if (r.status === 'fulfilled') movMap[r.value.id] = r.value.items;
-    }
-    setMovieCatalogs(movMap);
+    const primaryIds = new Set(['top', 'trending', 'imdb', 'nfx', 'atp', 'amp', 'dnp', 'hbm']);
 
-    const serEntries = await Promise.allSettled(
-      SERIES_CATEGORIES.filter((c) => c.id !== 'all').map(async (cat) => ({
-        id: cat.id,
-        items: await fetchCatalog(cat.addonUrl, 'series', cat.catalogId, cat.genre),
-      }))
-    );
-    const serMap: Record<string, MediaCatalogItem[]> = {};
-    for (const r of serEntries) {
-      if (r.status === 'fulfilled') serMap[r.value.id] = r.value.items;
-    }
-    setSeriesCatalogs(serMap);
+    const fetchSubset = async (
+      cats: CategoryChip[],
+      type: 'movie' | 'series',
+      setter: React.Dispatch<React.SetStateAction<Record<string, MediaCatalogItem[]>>>
+    ) => {
+      const entries = await Promise.allSettled(
+        cats
+          .filter((c) => c.id !== 'all')
+          .map(async (cat) => ({
+            id: cat.id,
+            items: await fetchCatalog(cat.addonUrl, type, cat.catalogId, cat.genre),
+          }))
+      );
+      setter((prev) => {
+        const next = { ...prev };
+        for (const r of entries) {
+          if (r.status === 'fulfilled') next[r.value.id] = r.value.items;
+        }
+        return next;
+      });
+    };
+
+    // Wave 1: Load primary trending & operator catalogs first for instant Hero + Rails
+    await Promise.all([
+      fetchSubset(
+        MOVIE_CATEGORIES.filter((c) => primaryIds.has(c.id)),
+        'movie',
+        setMovieCatalogs
+      ),
+      fetchSubset(
+        SERIES_CATEGORIES.filter((c) => primaryIds.has(c.id)),
+        'series',
+        setSeriesCatalogs
+      ),
+    ]);
+
+    // Wave 2: Load genre rails cleanly without saturating initial bandwidth
+    await Promise.all([
+      fetchSubset(
+        MOVIE_CATEGORIES.filter((c) => c.id !== 'all' && !primaryIds.has(c.id)),
+        'movie',
+        setMovieCatalogs
+      ),
+      fetchSubset(
+        SERIES_CATEGORIES.filter((c) => c.id !== 'all' && !primaryIds.has(c.id)),
+        'series',
+        setSeriesCatalogs
+      ),
+    ]);
   }, []);
 
   useEffect(() => {
@@ -312,17 +353,19 @@ export default function App() {
 
   const movieFeaturedItems = useMemo(() => {
     return dedupeHeroList([
-      ...(movieCatalogs.atp || []).slice(0, 3),
-      ...(movieCatalogs.nfx || []).slice(0, 3),
       ...(movieCatalogs.top || []).slice(0, 4),
+      ...(movieCatalogs.trending || []).slice(0, 3),
+      ...(movieCatalogs.nfx || []).slice(0, 2),
+      ...(movieCatalogs.atp || []).slice(0, 2),
     ]);
   }, [movieCatalogs]);
 
   const seriesFeaturedItems = useMemo(() => {
     return dedupeHeroList([
-      ...(seriesCatalogs.atp || []).slice(0, 3),
-      ...(seriesCatalogs.nfx || []).slice(0, 3),
       ...(seriesCatalogs.top || []).slice(0, 4),
+      ...(seriesCatalogs.trending || []).slice(0, 3),
+      ...(seriesCatalogs.nfx || []).slice(0, 2),
+      ...(seriesCatalogs.atp || []).slice(0, 2),
     ]);
   }, [seriesCatalogs]);
 
@@ -486,11 +529,7 @@ export default function App() {
     favRadioStations.length;
 
   return (
-    <div
-      className={`min-h-screen cinema-red-bg text-[#F5F5F7] ${
-        inputMode === 'tv' ? 'tv-mode-active' : ''
-      }`}
-    >
+    <div className="min-h-screen cinema-red-bg text-[#F5F5F7]">
       {/* Hidden Yuma Audio + YouTube Music Engine */}
       <audio
         ref={musicPlayer.audioRef}
@@ -501,6 +540,7 @@ export default function App() {
             musicPlayer.setDuration(e.currentTarget.duration);
           }
         }}
+        onError={musicPlayer.handleAudioError}
         onEnded={() => musicPlayer.stepTrack(1)}
       />
       <div
@@ -513,6 +553,9 @@ export default function App() {
       <AppleTopNav
         activeTab={activeTab}
         onChangeTab={(tab) => {
+          if (tab === 'tv' || tab === 'radio') {
+            claimVideoAudioFocus();
+          }
           setShowMyListOnly(false);
           setActiveTab(tab);
         }}
@@ -520,8 +563,6 @@ export default function App() {
         showMyListOnly={showMyListOnly}
         onToggleMyList={() => setShowMyListOnly((v) => !v)}
         myListCount={totalFavoritesCount}
-        inputMode={inputMode}
-        onToggleInputMode={handleToggleInputMode}
       />
 
       {/* Main Content Stage */}
@@ -940,7 +981,7 @@ export default function App() {
             {/* Apple TV+ Full-Bleed Featured Carousel */}
             <HeroCarousel
               items={homeFeaturedItems}
-              badgeText="Em Destaque · HDHub, Torrentio & Legendas PT"
+              badgeText="Em Destaque · Plavio, Torrentio & Legendas PT"
               fallbackTitle="Cinema, Séries, TV & Música"
               fallbackDescription="Plataforma de entretenimento ao estilo Apple TV com reprodução imediata, legendas em Português, TV e Rádio verificadas e música internacional."
               myList={myList}
@@ -955,7 +996,6 @@ export default function App() {
                 title="Continuar a Ver"
                 subtitle="Retoma os teus filmes e episódios"
                 items={watchHistory.map((w) => w.item)}
-                inputMode={inputMode}
                 variant="backdrop"
                 onSelect={(item) => openItemDetails(item)}
               />
@@ -1042,7 +1082,6 @@ export default function App() {
                 title="Filmes em Destaque"
                 subtitle="Abre o submenu para detalhes e carrega em Reproduzir quando quiseres ver"
                 items={movieCatalogs.top || []}
-                inputMode={inputMode}
                 onSelect={(item) => openItemDetails(item)}
               />
 
@@ -1051,7 +1090,6 @@ export default function App() {
               title="Séries em Destaque"
               subtitle="Episódios com miniatura e reprodução imediata"
               items={seriesCatalogs.top || []}
-              inputMode={inputMode}
               onSelect={(item) => openItemDetails(item)}
             />
 
@@ -1065,7 +1103,7 @@ export default function App() {
                       <span>TV em Direto</span>
                     </h2>
                     <p className="text-xs md:text-sm text-zinc-400 mt-0.5">
-                      CNN Portugal em 1.º lugar · Canais verificados com sinal ativo
+                      Addon TVs de Portugal · Lista oficial de canais em direto
                     </p>
                   </div>
                   <button
@@ -1100,7 +1138,7 @@ export default function App() {
                       </div>
                       <div className="min-w-0">
                         <p className="text-[11px] font-mono-nums text-[#FF453A] font-semibold">
-                          {idx === 0 ? '1.º TV' : 'AO VIVO'}
+                          AO VIVO
                         </p>
                         <p className="text-sm font-bold text-white truncate">{ch.name}</p>
                         <p className="text-xs text-zinc-400 truncate">{ch.group}</p>
@@ -1171,9 +1209,9 @@ export default function App() {
           <div className="space-y-8 pb-6">
             <HeroCarousel
               items={movieFeaturedItems}
-              badgeText="Filmes em Destaque · HDHub & Torrentio"
-              fallbackTitle="Filmes por Plataforma"
-              fallbackDescription="Explora estreias Apple TV+, Netflix, Prime Video, Disney+ e HBO Max com legendas PT automáticas."
+              badgeText="Filmes em Destaque · Plavio & Torrentio"
+              fallbackTitle="Filmes Populares & por Plataforma"
+              fallbackDescription="Populares e em alta primeiro, seguidos por Netflix, Apple TV+, Prime Video, Disney+, HBO Max e géneros."
               myList={myList}
               onWatchNow={(item) => openItemDetails(item, true)}
               onOpenDetails={(item) => openItemDetails(item, false)}
@@ -1183,10 +1221,10 @@ export default function App() {
             <div className="px-5 md:px-10 space-y-4">
               <div>
                 <h2 className="font-display text-2xl md:text-3xl font-bold text-white tracking-tight">
-                  Filmes por Plataforma &amp; Categoria
+                  Filmes · Populares, Em Alta &amp; Operadores
                 </h2>
                 <p className="text-sm text-zinc-400 mt-1">
-                  Apple TV+, Netflix, Prime Video, Disney+, HBO Max &amp; Géneros
+                  Populares e Em Alta primeiro, seguidos de Netflix, Apple TV+, Prime Video, Disney+, HBO Max e Géneros
                 </p>
               </div>
 
@@ -1243,81 +1281,93 @@ export default function App() {
             ) : (
               <div className="space-y-8">
                 <HorizontalRail
-                  title="Apple TV+ — Filmes"
-                  items={movieCatalogs.atp || []}
-                  inputMode={inputMode}
-                  onSelect={(item) => openItemDetails(item)}
-                />
-                <HorizontalRail
-                  title="Netflix — Filmes"
-                  items={movieCatalogs.nfx || []}
-                  inputMode={inputMode}
-                  onSelect={(item) => openItemDetails(item)}
-                />
-                <HorizontalRail
-                  title="Prime Video — Filmes"
-                  items={movieCatalogs.amp || []}
-                  inputMode={inputMode}
-                  onSelect={(item) => openItemDetails(item)}
-                />
-                <HorizontalRail
-                  title="Disney+ — Filmes"
-                  items={movieCatalogs.dnp || []}
-                  inputMode={inputMode}
-                  onSelect={(item) => openItemDetails(item)}
-                />
-                <HorizontalRail
-                  title="HBO Max — Filmes"
-                  items={movieCatalogs.hbm || []}
-                  inputMode={inputMode}
-                  onSelect={(item) => openItemDetails(item)}
-                />
-                <HorizontalRail
-                  title="Mais Populares (Global)"
+                  title="Filmes Mais Populares"
                   items={movieCatalogs.top || []}
-                  inputMode={inputMode}
+                  onSelect={(item) => openItemDetails(item)}
+                />
+                <HorizontalRail
+                  title="Em Alta · Estreias & Tendências"
+                  items={movieCatalogs.trending || []}
                   onSelect={(item) => openItemDetails(item)}
                 />
                 <HorizontalRail
                   title="Melhor Classificados (IMDb)"
                   items={movieCatalogs.imdb || []}
-                  inputMode={inputMode}
+                  onSelect={(item) => openItemDetails(item)}
+                />
+                <HorizontalRail
+                  title="Netflix — Filmes"
+                  items={movieCatalogs.nfx || []}
+                  onSelect={(item) => openItemDetails(item)}
+                />
+                <HorizontalRail
+                  title="Apple TV+ — Filmes"
+                  items={movieCatalogs.atp || []}
+                  onSelect={(item) => openItemDetails(item)}
+                />
+                <HorizontalRail
+                  title="Prime Video — Filmes"
+                  items={movieCatalogs.amp || []}
+                  onSelect={(item) => openItemDetails(item)}
+                />
+                <HorizontalRail
+                  title="Disney+ — Filmes"
+                  items={movieCatalogs.dnp || []}
+                  onSelect={(item) => openItemDetails(item)}
+                />
+                <HorizontalRail
+                  title="HBO Max — Filmes"
+                  items={movieCatalogs.hbm || []}
                   onSelect={(item) => openItemDetails(item)}
                 />
                 <HorizontalRail
                   title="Ação &amp; Adrenalina"
                   items={movieCatalogs.action || []}
-                  inputMode={inputMode}
+                  onSelect={(item) => openItemDetails(item)}
+                />
+                <HorizontalRail
+                  title="Suspense &amp; Thriller"
+                  items={movieCatalogs.thriller || []}
                   onSelect={(item) => openItemDetails(item)}
                 />
                 <HorizontalRail
                   title="Ficção Científica"
                   items={movieCatalogs.scifi || []}
-                  inputMode={inputMode}
                   onSelect={(item) => openItemDetails(item)}
                 />
                 <HorizontalRail
                   title="Drama"
                   items={movieCatalogs.drama || []}
-                  inputMode={inputMode}
+                  onSelect={(item) => openItemDetails(item)}
+                />
+                <HorizontalRail
+                  title="Crime &amp; Mistério"
+                  items={movieCatalogs.crime || []}
                   onSelect={(item) => openItemDetails(item)}
                 />
                 <HorizontalRail
                   title="Comédia"
                   items={movieCatalogs.comedy || []}
-                  inputMode={inputMode}
+                  onSelect={(item) => openItemDetails(item)}
+                />
+                <HorizontalRail
+                  title="Romance"
+                  items={movieCatalogs.romance || []}
                   onSelect={(item) => openItemDetails(item)}
                 />
                 <HorizontalRail
                   title="Terror"
                   items={movieCatalogs.horror || []}
-                  inputMode={inputMode}
                   onSelect={(item) => openItemDetails(item)}
                 />
                 <HorizontalRail
                   title="Animação"
                   items={movieCatalogs.anim || []}
-                  inputMode={inputMode}
+                  onSelect={(item) => openItemDetails(item)}
+                />
+                <HorizontalRail
+                  title="Documentários"
+                  items={movieCatalogs.doc || []}
                   onSelect={(item) => openItemDetails(item)}
                 />
               </div>
@@ -1328,8 +1378,8 @@ export default function App() {
             <HeroCarousel
               items={seriesFeaturedItems}
               badgeText="Séries em Destaque · Reprodução Imediata por Episódio"
-              fallbackTitle="Séries por Plataforma"
-              fallbackDescription="Abre qualquer episódio para iniciar automaticamente com legendas em Português."
+              fallbackTitle="Séries Populares & por Plataforma"
+              fallbackDescription="Populares e em alta primeiro, seguidas por Netflix, Apple TV+, Prime Video, Disney+ e HBO Max com legendas PT."
               myList={myList}
               onWatchNow={(item) => openItemDetails(item, true)}
               onOpenDetails={(item) => openItemDetails(item, false)}
@@ -1339,10 +1389,10 @@ export default function App() {
             <div className="px-5 md:px-10 space-y-4">
               <div>
                 <h2 className="font-display text-2xl md:text-3xl font-bold text-white tracking-tight">
-                  Séries por Plataforma &amp; Género
+                  Séries · Populares, Em Alta &amp; Operadores
                 </h2>
                 <p className="text-sm text-zinc-400 mt-1">
-                  Apple TV+, Netflix, Prime Video, Disney+, HBO Max, Miniaturas de Episódios &amp; Legendas PT
+                  Populares e Em Alta primeiro, seguidas de Netflix, Apple TV+, Prime Video, Disney+, HBO Max e Géneros
                 </p>
               </div>
 
@@ -1399,81 +1449,88 @@ export default function App() {
             ) : (
               <div className="space-y-8">
                 <HorizontalRail
-                  title="Apple TV+ — Séries"
-                  items={seriesCatalogs.atp || []}
-                  inputMode={inputMode}
-                  onSelect={(item) => openItemDetails(item)}
-                />
-                <HorizontalRail
-                  title="Netflix — Séries"
-                  items={seriesCatalogs.nfx || []}
-                  inputMode={inputMode}
-                  onSelect={(item) => openItemDetails(item)}
-                />
-                <HorizontalRail
-                  title="Prime Video — Séries"
-                  items={seriesCatalogs.amp || []}
-                  inputMode={inputMode}
-                  onSelect={(item) => openItemDetails(item)}
-                />
-                <HorizontalRail
-                  title="Disney+ — Séries"
-                  items={seriesCatalogs.dnp || []}
-                  inputMode={inputMode}
-                  onSelect={(item) => openItemDetails(item)}
-                />
-                <HorizontalRail
-                  title="HBO Max — Séries"
-                  items={seriesCatalogs.hbm || []}
-                  inputMode={inputMode}
-                  onSelect={(item) => openItemDetails(item)}
-                />
-                <HorizontalRail
                   title="Séries Mais Populares"
                   items={seriesCatalogs.top || []}
-                  inputMode={inputMode}
+                  onSelect={(item) => openItemDetails(item)}
+                />
+                <HorizontalRail
+                  title="Em Alta · Novos Episódios"
+                  items={seriesCatalogs.trending || []}
                   onSelect={(item) => openItemDetails(item)}
                 />
                 <HorizontalRail
                   title="Melhor Classificadas (IMDb)"
                   items={seriesCatalogs.imdb || []}
-                  inputMode={inputMode}
+                  onSelect={(item) => openItemDetails(item)}
+                />
+                <HorizontalRail
+                  title="Netflix — Séries"
+                  items={seriesCatalogs.nfx || []}
+                  onSelect={(item) => openItemDetails(item)}
+                />
+                <HorizontalRail
+                  title="Apple TV+ — Séries"
+                  items={seriesCatalogs.atp || []}
+                  onSelect={(item) => openItemDetails(item)}
+                />
+                <HorizontalRail
+                  title="Prime Video — Séries"
+                  items={seriesCatalogs.amp || []}
+                  onSelect={(item) => openItemDetails(item)}
+                />
+                <HorizontalRail
+                  title="Disney+ — Séries"
+                  items={seriesCatalogs.dnp || []}
+                  onSelect={(item) => openItemDetails(item)}
+                />
+                <HorizontalRail
+                  title="HBO Max — Séries"
+                  items={seriesCatalogs.hbm || []}
                   onSelect={(item) => openItemDetails(item)}
                 />
                 <HorizontalRail
                   title="Ação &amp; Aventura"
                   items={seriesCatalogs.action || []}
-                  inputMode={inputMode}
+                  onSelect={(item) => openItemDetails(item)}
+                />
+                <HorizontalRail
+                  title="Suspense &amp; Thriller"
+                  items={seriesCatalogs.thriller || []}
                   onSelect={(item) => openItemDetails(item)}
                 />
                 <HorizontalRail
                   title="Ficção Científica"
                   items={seriesCatalogs.scifi || []}
-                  inputMode={inputMode}
                   onSelect={(item) => openItemDetails(item)}
                 />
                 <HorizontalRail
                   title="Drama"
                   items={seriesCatalogs.drama || []}
-                  inputMode={inputMode}
                   onSelect={(item) => openItemDetails(item)}
                 />
                 <HorizontalRail
                   title="Crime &amp; Mistério"
                   items={seriesCatalogs.crime || []}
-                  inputMode={inputMode}
                   onSelect={(item) => openItemDetails(item)}
                 />
                 <HorizontalRail
                   title="Comédia"
                   items={seriesCatalogs.comedy || []}
-                  inputMode={inputMode}
+                  onSelect={(item) => openItemDetails(item)}
+                />
+                <HorizontalRail
+                  title="Romance"
+                  items={seriesCatalogs.romance || []}
                   onSelect={(item) => openItemDetails(item)}
                 />
                 <HorizontalRail
                   title="Animação"
                   items={seriesCatalogs.anim || []}
-                  inputMode={inputMode}
+                  onSelect={(item) => openItemDetails(item)}
+                />
+                <HorizontalRail
+                  title="Documentários"
+                  items={seriesCatalogs.doc || []}
                   onSelect={(item) => openItemDetails(item)}
                 />
               </div>
@@ -1484,28 +1541,32 @@ export default function App() {
             mode="tv"
             channels={activeTvChannels}
             initialChannelId={selectedLiveChannelId}
+            onClearInitialChannel={() => setSelectedLiveChannelId(null)}
             loading={loadingLive}
             error={liveError}
             onRefresh={() => loadLiveChannels(true)}
             onRemoveBrokenChannel={handleRemoveBrokenChannel}
             favoriteIds={favoriteChannelIds}
             onToggleFavorite={handleToggleChannelFavorite}
-            inputMode={inputMode}
             onAudioFocusClaim={claimVideoAudioFocus}
+            suspended={Boolean(activePlayback)}
+            pauseSignalNonce={livePauseSignalNonce}
           />
         ) : activeTab === 'radio' ? (
           <LiveTvRadioPlayer
             mode="radio"
             channels={activeRadioStations}
             initialChannelId={selectedLiveChannelId}
+            onClearInitialChannel={() => setSelectedLiveChannelId(null)}
             loading={loadingLive}
             error={liveError}
             onRefresh={() => loadLiveChannels(true)}
             onRemoveBrokenChannel={handleRemoveBrokenChannel}
             favoriteIds={favoriteChannelIds}
             onToggleFavorite={handleToggleChannelFavorite}
-            inputMode={inputMode}
             onAudioFocusClaim={claimVideoAudioFocus}
+            suspended={Boolean(activePlayback)}
+            pauseSignalNonce={livePauseSignalNonce}
           />
         ) : activeTab === 'extensions' ? (
           <ExtensionsView
@@ -1525,10 +1586,14 @@ export default function App() {
         {/* Keep Music Section mounted across all tabs so active albums, search, and playback state never reset */}
         <div className={!showMyListOnly && activeTab === 'music' ? 'block' : 'hidden'}>
           <YumaMusicSection
+            editorialPlaylists={musicEditorialPlaylists}
             playlists={musicPlaylists}
             artists={musicArtists}
             albums={musicAlbums}
             topTracks={musicTopTracks}
+            trendingTracks={musicTrendingTracks}
+            topGlobalTracks={musicTopGlobalTracks}
+            newReleaseTracks={musicNewReleaseTracks}
             loadingDiscover={loadingMusic}
             likedTracks={likedTracks}
             likedPlaylists={likedPlaylists}
@@ -1539,22 +1604,10 @@ export default function App() {
             player={musicPlayer}
             initialBrowse={pendingMusicBrowse}
             onClearInitialBrowse={() => setPendingMusicBrowse(null)}
-            inputMode={inputMode}
             backHandlerRef={musicBackRef}
           />
         </div>
       </main>
-
-      {/* Subtle Remote Guide Pill for Android TV Mode */}
-      {inputMode === 'tv' && !musicPlayer.currentTrack && !activePlayback && !selectedMedia && !searchOpen && (
-        <div className="fixed bottom-3 right-5 z-30 hidden md:flex items-center gap-3 px-3.5 py-1.5 rounded-full bg-white/[0.08] backdrop-blur-xl border border-white/[0.1] text-[11px] font-mono-nums text-zinc-300 pointer-events-none">
-          <span>Setas · Navegar</span>
-          <span aria-hidden="true">·</span>
-          <span>OK · Selecionar</span>
-          <span aria-hidden="true">·</span>
-          <span>Voltar · Regressar</span>
-        </div>
-      )}
 
       {/* Apple TV Frosted Music Mini-Bar & Lyrics — persistent across all tabs */}
       {!activePlayback && (
@@ -1582,7 +1635,7 @@ export default function App() {
           onPlayMusicTrack={(track, list) => {
             setSearchOpen(false);
             setActiveTab('music');
-            musicPlayer.playTrack(track, list);
+            musicPlayer.playTrack(track, list, true);
           }}
           onOpenMusicCollection={(collection) => {
             setSearchOpen(false);

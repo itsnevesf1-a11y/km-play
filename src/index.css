@@ -16,6 +16,7 @@
     color: #F5F5F7;
     font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     overflow-x: hidden;
+    overscroll-behavior: none;
     -webkit-tap-highlight-color: transparent;
   }
 
@@ -80,6 +81,7 @@
 .tv-focusable {
   scroll-margin-top: 96px;
   scroll-margin-bottom: 112px;
+  touch-action: manipulation;
   transition:
     transform 175ms cubic-bezier(0.22, 1, 0.36, 1),
     box-shadow 175ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -98,13 +100,51 @@
   z-index: 30;
 }
 
+input[type="range"].tv-focusable:focus-visible,
+.tv-mode-active input[type="range"].tv-focusable:focus {
+  border-radius: 9999px;
+  transform: scaleY(1.25);
+}
+
 /* Touch mode tactile press feedback */
+.touch-pressable {
+  touch-action: manipulation;
+}
 .touch-pressable:active {
   transform: scale(0.97);
 }
 
+/* Crisp white TV subtitles without dark box (sharp dark outline for bright scenes) */
+.subtitle-outline-text {
+  -webkit-text-stroke: 2.2px rgba(0, 0, 0, 0.96);
+  paint-order: stroke fill;
+  text-shadow:
+    0 2px 3px rgba(0, 0, 0, 0.98),
+    0 -2px 3px rgba(0, 0, 0, 0.98),
+    -2px 0 3px rgba(0, 0, 0, 0.98),
+    2px 0 3px rgba(0, 0, 0, 0.98),
+    0 4px 14px rgba(0, 0, 0, 0.95);
+}
+
+/* Smooth slide-up transition for fullscreen music player */
+@keyframes slideUpFullscreen {
+  from {
+    opacity: 0;
+    transform: translateY(40px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-slide-up-fullscreen {
+  animation: slideUpFullscreen 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .cinema-red-bg {
+  .cinema-red-bg,
+  .animate-slide-up-fullscreen {
     animation: none !important;
   }
   .tv-focusable,

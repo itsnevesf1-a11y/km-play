@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Hls from 'hls.js';
+import * as dashjs from 'dashjs';
 import {
   X,
   Play,
@@ -16,7 +17,7 @@ import {
   Check,
   Smartphone,
 } from 'lucide-react';
-import { BUFFERING_PHRASES_PT } from '../data/bufferingPhrases';
+import { rankSubtitlesForStream } from '../utils/subtitleMatch';
 import type { SubtitleTrack } from '../types/media';
 
 export interface ActiveVideoPlayback {
@@ -25,13 +26,18 @@ export interface ActiveVideoPlayback {
   mode: 'video' | 'youtube' | 'embed';
   url: string;
   externalUrl?: string;
+  streamFormat?: 'mp4' | 'hls' | 'dash';
   subtitles?: SubtitleTrack[];
   isTorrent?: boolean;
+  matchHint?: string;
   fallbackQueue?: Array<{
     label: string;
     mode: 'video' | 'embed';
     url: string;
     externalUrl?: string;
+    streamFormat?: 'mp4' | 'hls' | 'dash';
+    isTorrent?: boolean;
+    matchHint?: string;
   }>;
 }
 
@@ -41,6 +47,8 @@ interface VideoPlaybackOverlayProps {
   onChooseManualSource?: () => void;
 }
 
+const BUFFERING_FAILOVER_TIMEOUT_MS = 15000;
+
 export const VideoPlaybackOverlay: React.FC<VideoPlaybackOverlayProps> = ({
   playback,
   onClose,
@@ -49,36 +57,46 @@ export const VideoPlaybackOverlay: React.FC<VideoPlaybackOverlayProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const hideTimerRef = useRef<number | null>(null);
+  const bufferingTimerRef = useRef<number | null>(null);
 
   const [activeStream, setActiveStream] = useState<{
     mode: 'video' | 'youtube' | 'embed';
     url: string;
     externalUrl?: string;
+    streamFormat?: 'mp4' | 'hls' | 'dash';
+    isTorrent?: boolean;
+    matchHint?: string;
   }>({
     mode: playback.mode,
     url: playback.url,
     externalUrl: playback.externalUrl,
+    streamFormat: playback.streamFormat,
+    isTorrent: playback.isTorrent,
+    matchHint: playback.matchHint,
   });
+
   const [fallbackIdx, setFallbackIdx] = useState(0);
+  const fallbackIdxRef = useRef(0);
 
   const [isPlaying, setIsPlaying] = useState(true);
-  const [isBuffering, setIsBuffering] = useState(true);
+  const [isBuffering, setIsBuffering] = useState(playback.mode === 'video');
   const [isMuted, setIsMuted] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [showExternalMenu, setShowExternalMenu] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
-  const [phraseIndex, setPhraseIndex] = useState(0);
+  const [activeCueLines, setActiveCueLines] = useState<string[]>([]);
 
-  const defaultSubIndex = React.useMemo(() => {
+  const rankedSubtitles = useMemo(() => {
     const subs = playback.subtitles || [];
-    if (subs.length === 0) return -1;
-    const ptIdx = subs.findIndex((s) => s.lang === 'por' || s.lang === 'pob');
-    return ptIdx >= 0 ? ptIdx : 0;
-  }, [playback.subtitles]);
+    if (!subs.length) return [];
+    return rankSubtitlesForStream(subs, activeStream.matchHint);
+  }, [playback.subtitles, activeStream.matchHint]);
 
-  const [selectedSubIdx, setSelectedSubIdx] = useState<number>(defaultSubIndex);
+  const [selectedSubIdx, setSelectedSubIdx] = useState<number>(
+    () => (rankedSubtitles.length > 0 ? 0 : -1)
+  );
   const [showSubMenu, setShowSubMenu] = useState(false);
   const [videoError, setVideoError] = useState<string | null>(null);
 
@@ -110,6 +128,39 @@ export const VideoPlaybackOverlay: React.FC<VideoPlaybackOverlayProps> = ({
       hideTimerRef.current = null;
     }
   }, []);
+
+  const handleSourceError = useCallback(
+    (message: string) => {
+      if (bufferingTimerRef.current !== null) {
+        window.clearTimeout(bufferingTimerRef.current);
+        bufferingTimerRef.current = null;
+      }
+      const queue = playback.fallbackQueue || [];
+      const currentIdx = fallbackIdxRef.current;
+      if (currentIdx < queue.length) {
+        const next = queue[currentIdx];
+        const nextIdx = currentIdx + 1;
+        fallbackIdxRef.current = nextIdx;
+        setFallbackIdx(nextIdx);
+        setIsBuffering(next.mode === 'video');
+        setVideoError(null);
+        setActiveCueLines([]);
+        setActiveStream({
+          mode: next.mode,
+          url: next.url,
+          externalUrl: next.externalUrl,
+          streamFormat: next.streamFormat,
+          isTorrent: next.isTorrent,
+          matchHint: next.matchHint,
+        });
+        return;
+      }
+      setIsBuffering(false);
+      setControlsVisible(true);
+      setVideoError(message);
+    },
+    [playback.fallbackQueue]
+  );
 
   // Auto-hide controls smoothly during active fullscreen video playback
   useEffect(() => {
@@ -146,33 +197,49 @@ export const VideoPlaybackOverlay: React.FC<VideoPlaybackOverlayProps> = ({
     videoError,
   ]);
 
-  // Rotate humorous PT-PT phrases every 3.5 seconds while buffering
+  // Strict 15-second buffering watchdog: automatically switches to the next stream source if stuck
   useEffect(() => {
-    if (!isBuffering || videoError) return;
-    const id = window.setInterval(() => {
-      setPhraseIndex((prev) => {
-        if (BUFFERING_PHRASES_PT.length <= 1) return 0;
-        let next = Math.floor(Math.random() * BUFFERING_PHRASES_PT.length);
-        if (next === prev) next = (prev + 1) % BUFFERING_PHRASES_PT.length;
-        return next;
-      });
-    }, 3500);
-    return () => window.clearInterval(id);
-  }, [isBuffering, videoError]);
+    if (bufferingTimerRef.current !== null) {
+      window.clearTimeout(bufferingTimerRef.current);
+      bufferingTimerRef.current = null;
+    }
+
+    if (activeStream.mode === 'video' && isBuffering && !videoError) {
+      bufferingTimerRef.current = window.setTimeout(() => {
+        handleSourceError(
+          'A fonte excedeu 15 segundos em carregamento e não há outra fonte automática disponível.'
+        );
+      }, BUFFERING_FAILOVER_TIMEOUT_MS);
+    }
+
+    return () => {
+      if (bufferingTimerRef.current !== null) {
+        window.clearTimeout(bufferingTimerRef.current);
+        bufferingTimerRef.current = null;
+      }
+    };
+  }, [activeStream, isBuffering, videoError, handleSourceError]);
 
   useEffect(() => {
+    fallbackIdxRef.current = 0;
+    setFallbackIdx(0);
     setActiveStream({
       mode: playback.mode,
       url: playback.url,
       externalUrl: playback.externalUrl,
+      streamFormat: playback.streamFormat,
+      isTorrent: playback.isTorrent,
+      matchHint: playback.matchHint,
     });
-    setFallbackIdx(0);
-    setSelectedSubIdx(defaultSubIndex);
     setVideoError(null);
-    setPhraseIndex(0);
+    setActiveCueLines([]);
     setControlsVisible(true);
     setIsBuffering(playback.mode === 'video');
-  }, [playback, defaultSubIndex]);
+  }, [playback]);
+
+  useEffect(() => {
+    setSelectedSubIdx(rankedSubtitles.length > 0 ? 0 : -1);
+  }, [rankedSubtitles]);
 
   useEffect(() => {
     if (activeStream.mode !== 'video') return;
@@ -180,59 +247,173 @@ export const VideoPlaybackOverlay: React.FC<VideoPlaybackOverlayProps> = ({
     if (!video) return;
 
     let hls: Hls | null = null;
+    let dash: dashjs.MediaPlayerClass | null = null;
+    let disposed = false;
+    let recoveredNetwork = false;
+    let recoveredMedia = false;
+
     setVideoError(null);
     setIsBuffering(true);
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
 
-    if (activeStream.url.includes('.m3u8') && Hls.isSupported()) {
-      hls = new Hls({ enableWorker: true });
+    const tryPlay = () => {
+      video
+        .play()
+        .then(() => {
+          if (!disposed) {
+            setIsPlaying(true);
+          }
+        })
+        .catch((err: unknown) => {
+          if (disposed) return;
+          const name = err instanceof DOMException ? err.name : '';
+          if (name === 'NotAllowedError') {
+            setIsPlaying(false);
+            setIsBuffering(false);
+            setControlsVisible(true);
+          }
+        });
+    };
+
+    const lowerUrl = activeStream.url.toLowerCase();
+    const isDash = activeStream.streamFormat === 'dash' || lowerUrl.includes('.mpd');
+    const isHls = activeStream.streamFormat === 'hls' || lowerUrl.includes('.m3u8');
+
+    if (isDash) {
+      try {
+        dash = dashjs.MediaPlayer().create();
+        dash.on(dashjs.MediaPlayer.events.ERROR, (evt: unknown) => {
+          if (disposed) return;
+          const errObj = evt as { error?: { code?: number } | string };
+          const code = typeof errObj?.error === 'object' ? errObj.error?.code : undefined;
+          if (code === undefined || [10, 11, 20, 25, 27, 28, 29, 31, 32, 33, 34, 35].includes(code)) {
+            handleSourceError('Este stream DASH falhou ao carregar. A tentar outra fonte...');
+          }
+        });
+        dash.on(dashjs.MediaPlayer.events.PLAYBACK_STARTED, () => {
+          if (disposed) return;
+          setIsPlaying(true);
+          setIsBuffering(false);
+        });
+        dash.initialize(video, activeStream.url, true);
+      } catch {
+        if (!disposed) {
+          handleSourceError('Erro ao iniciar reprodução DASH.');
+        }
+      }
+    } else if (isHls && Hls.isSupported()) {
+      hls = new Hls({
+        enableWorker: true,
+        lowLatencyMode: false,
+        backBufferLength: 30,
+        maxBufferLength: 30,
+      });
       hls.loadSource(activeStream.url);
       hls.attachMedia(video);
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        video.play().catch(() => {});
+        if (!disposed) tryPlay();
       });
       hls.on(Hls.Events.ERROR, (_e, data) => {
-        if (data.fatal) handleSourceError('Erro ao reproduzir vídeo.');
+        if (!data.fatal || disposed) return;
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !recoveredNetwork) {
+          recoveredNetwork = true;
+          hls?.startLoad();
+          return;
+        }
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !recoveredMedia) {
+          recoveredMedia = true;
+          hls?.recoverMediaError();
+          return;
+        }
+        handleSourceError('Erro ao reproduzir stream HLS.');
       });
     } else {
       video.src = activeStream.url;
-      video.play().catch(() => setIsPlaying(false));
+      video.load();
+      tryPlay();
     }
 
     return () => {
+      disposed = true;
       hls?.destroy();
+      try {
+        dash?.reset();
+      } catch {
+        // ignore
+      }
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
     };
-  }, [activeStream]);
+  }, [activeStream, handleSourceError]);
 
+  // Parse and render active WebVTT cues in an elevated Apple TV+ subtitle overlay (never clipped at very bottom)
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
+
+    const cleanCueText = (raw: string) =>
+      raw
+        .replace(/\{\\[^}]+\}/g, '')
+        .replace(/<[^>]+>/g, '')
+        .trim();
+
+    const readActiveCues = () => {
+      const tracks = video.textTracks;
+      if (selectedSubIdx < 0 || selectedSubIdx >= tracks.length) {
+        setActiveCueLines([]);
+        return;
+      }
+      const track = tracks[selectedSubIdx];
+      if (!track) {
+        setActiveCueLines([]);
+        return;
+      }
+      const cues = track.activeCues;
+      const lines: string[] = [];
+      if (cues && cues.length > 0) {
+        for (let i = 0; i < cues.length; i++) {
+          const cue = cues[i] as VTTCue;
+          const clean = cleanCueText(String(cue.text || ''));
+          if (clean) lines.push(clean);
+        }
+      } else if (track.cues && track.cues.length > 0) {
+        const now = video.currentTime;
+        for (let i = 0; i < track.cues.length; i++) {
+          const cue = track.cues[i] as VTTCue;
+          if (now >= cue.startTime && now <= cue.endTime) {
+            const clean = cleanCueText(String(cue.text || ''));
+            if (clean) lines.push(clean);
+          }
+        }
+      }
+      setActiveCueLines(lines);
+    };
+
     const syncTracks = () => {
       const tracks = video.textTracks;
       for (let i = 0; i < tracks.length; i++) {
-        tracks[i].mode = i === selectedSubIdx ? 'showing' : 'hidden';
+        // Keep 'hidden' so browser loads & parses cues into activeCues without drawing low-bottom native captions
+        tracks[i].mode = i === selectedSubIdx ? 'hidden' : 'disabled';
       }
+      readActiveCues();
     };
-    syncTracks();
-    const timer = window.setTimeout(syncTracks, 400);
-    return () => window.clearTimeout(timer);
-  }, [selectedSubIdx, playback.subtitles, activeStream]);
 
-  const handleSourceError = (message: string) => {
-    setIsBuffering(false);
-    const queue = playback.fallbackQueue || [];
-    if (fallbackIdx < queue.length) {
-      const next = queue[fallbackIdx];
-      setFallbackIdx((i) => i + 1);
-      setActiveStream({
-        mode: next.mode,
-        url: next.url,
-        externalUrl: next.externalUrl,
-      });
-      return;
-    }
-    setControlsVisible(true);
-    setVideoError(message);
-  };
+    syncTracks();
+    const timer = window.setTimeout(syncTracks, 350);
+    const tracksList = video.textTracks;
+    const selectedTrack = selectedSubIdx >= 0 ? tracksList[selectedSubIdx] : undefined;
+    selectedTrack?.addEventListener('cuechange', readActiveCues);
+    video.addEventListener('timeupdate', readActiveCues);
+
+    return () => {
+      window.clearTimeout(timer);
+      selectedTrack?.removeEventListener('cuechange', readActiveCues);
+      video.removeEventListener('timeupdate', readActiveCues);
+    };
+  }, [selectedSubIdx, rankedSubtitles, activeStream]);
 
   const togglePlay = () => {
     wakeControls();
@@ -304,7 +485,7 @@ export const VideoPlaybackOverlay: React.FC<VideoPlaybackOverlayProps> = ({
       onKeyDown={wakeControls}
       className="fixed inset-0 z-50 bg-black flex flex-col justify-between select-none"
     >
-      {/* Top Bar (Clean: title & optional episode only — ZERO addon/peer telemetry) */}
+      {/* Top Bar */}
       <div
         className={`relative z-20 px-5 md:px-8 py-4 bg-gradient-to-b from-black/90 to-transparent flex flex-wrap items-center justify-between gap-4 transition-opacity duration-300 ${
           showOsd ? 'opacity-100' : 'opacity-0 pointer-events-none'
@@ -415,6 +596,12 @@ export const VideoPlaybackOverlay: React.FC<VideoPlaybackOverlayProps> = ({
       {/* Main Fullscreen Cinema Viewport */}
       <div
         onClick={() => {
+          if (showSubMenu || showExternalMenu) {
+            setShowSubMenu(false);
+            setShowExternalMenu(false);
+            wakeControls();
+            return;
+          }
           if (activeStream.mode === 'video') {
             if (!controlsVisible) wakeControls();
             else togglePlay();
@@ -428,7 +615,12 @@ export const VideoPlaybackOverlay: React.FC<VideoPlaybackOverlayProps> = ({
               ref={videoRef}
               crossOrigin="anonymous"
               playsInline
-              onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+              onTimeUpdate={(e) => {
+                setCurrentTime(e.currentTarget.currentTime);
+                if (!e.currentTarget.paused && e.currentTarget.readyState >= 3) {
+                  setIsBuffering(false);
+                }
+              }}
               onLoadedMetadata={(e) => {
                 setDuration(e.currentTarget.duration);
                 setIsBuffering(false);
@@ -448,25 +640,38 @@ export const VideoPlaybackOverlay: React.FC<VideoPlaybackOverlayProps> = ({
               }
               className="w-full h-full object-contain"
             >
-              {(playback.subtitles || []).map((sub, idx) => (
+              {rankedSubtitles.map((sub, idx) => (
                 <track
                   key={sub.id}
                   kind="subtitles"
                   src={sub.vttUrl}
                   srcLang={sub.lang}
                   label={`${sub.langLabel} — ${sub.fileName}`}
-                  default={idx === defaultSubIndex}
+                  default={idx === selectedSubIdx}
                 />
               ))}
             </video>
 
-            {/* Clean Buffering Overlay with Rotating Funny PT-PT Phrases (NO addon info!) */}
-            {isBuffering && !videoError && (
-              <div className="absolute inset-0 bg-black/70 backdrop-blur-sm flex flex-col items-center justify-center gap-5 pointer-events-none px-8 text-center">
-                <div className="w-14 h-14 rounded-full border-[3px] border-white/15 border-t-[#FF3B30] animate-spin shadow-lg" />
-                <p className="max-w-xl font-display text-lg md:text-2xl font-bold text-white leading-snug tracking-tight">
-                  {BUFFERING_PHRASES_PT[phraseIndex] || BUFFERING_PHRASES_PT[0]}
+            {/* Large 65" TV Subtitle Overlay — transparent background with sharp dark outline in cinema lower-third safe zone */}
+            {selectedSubIdx >= 0 && activeCueLines.length > 0 && !videoError && (
+              <div
+                className={`pointer-events-none absolute inset-x-0 px-6 md:px-14 flex flex-col items-center text-center z-20 transition-all duration-200 ${
+                  showOsd ? 'bottom-32 sm:bottom-36 md:bottom-40' : 'bottom-12 sm:bottom-14 md:bottom-16'
+                }`}
+              >
+                <p className="max-w-5xl font-sans text-2xl sm:text-3xl md:text-4xl lg:text-[46px] xl:text-[52px] font-bold text-white leading-[1.2] tracking-tight whitespace-pre-line subtitle-outline-text">
+                  {activeCueLines.join('\n')}
                 </p>
+              </div>
+            )}
+
+            {/* Pure Buffering Spinner Only (no phrases) */}
+            {isBuffering && !videoError && (
+              <div className="absolute inset-0 bg-black/45 flex items-center justify-center pointer-events-none">
+                <div
+                  aria-label="A carregar"
+                  className="w-14 h-14 rounded-full border-[3px] border-white/15 border-t-[#FF3B30] animate-spin shadow-lg"
+                />
               </div>
             )}
 
@@ -536,7 +741,7 @@ export const VideoPlaybackOverlay: React.FC<VideoPlaybackOverlayProps> = ({
                 if (videoRef.current) videoRef.current.currentTime = t;
                 setCurrentTime(t);
               }}
-              className="flex-1 accent-[#FF3B30] cursor-pointer h-2"
+              className="tv-focusable flex-1 accent-[#FF3B30] cursor-pointer h-3 rounded-full"
             />
             <span className="text-xs font-mono-nums text-zinc-400 w-14">
               {formatTime(duration)}
@@ -588,7 +793,7 @@ export const VideoPlaybackOverlay: React.FC<VideoPlaybackOverlayProps> = ({
                 {isMuted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
               </button>
 
-              {playback.subtitles && playback.subtitles.length > 0 && (
+              {rankedSubtitles.length > 0 && (
                 <div className="relative">
                   <button
                     type="button"
@@ -601,13 +806,13 @@ export const VideoPlaybackOverlay: React.FC<VideoPlaybackOverlayProps> = ({
                     <Captions className="w-5 h-5 text-[#FF3B30]" />
                     <span>
                       {selectedSubIdx >= 0
-                        ? playback.subtitles[selectedSubIdx]?.langLabel
+                        ? rankedSubtitles[selectedSubIdx]?.langLabel
                         : 'Sem Legendas'}
                     </span>
                   </button>
 
                   {showSubMenu && (
-                    <div className="absolute right-0 bottom-14 w-72 max-h-64 overflow-y-auto sleek-scroll rounded-2xl bg-[#16161C]/95 backdrop-blur-2xl border border-white/15 shadow-2xl p-1.5 z-30">
+                    <div className="absolute right-0 bottom-14 w-80 max-h-64 overflow-y-auto sleek-scroll rounded-2xl bg-[#16161C]/95 backdrop-blur-2xl border border-white/15 shadow-2xl p-1.5 z-30">
                       <button
                         type="button"
                         onClick={() => {
@@ -622,7 +827,7 @@ export const VideoPlaybackOverlay: React.FC<VideoPlaybackOverlayProps> = ({
                       >
                         Desativar legendas
                       </button>
-                      {playback.subtitles.map((sub, idx) => (
+                      {rankedSubtitles.map((sub, idx) => (
                         <button
                           key={sub.id}
                           type="button"
@@ -636,6 +841,7 @@ export const VideoPlaybackOverlay: React.FC<VideoPlaybackOverlayProps> = ({
                               : 'text-zinc-300 hover:bg-white/10'
                           }`}
                         >
+                          {idx === 0 && (sub.matchScore || 0) >= 1000 ? 'Melhor · ' : ''}
                           {sub.langLabel} · {sub.fileName}
                         </button>
                       ))}

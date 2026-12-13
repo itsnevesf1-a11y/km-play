@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
   X,
@@ -58,7 +58,6 @@ function scoreCandidates(query: string, names: string[]): number {
     else if (raw.startsWith(q)) s += 105;
     else if (raw.split(/\s+/).some((w) => w === q)) s += 80;
     else if (raw.includes(q)) s += 45;
-    // Slight preference for top #1-#3 items matching closely
     if (idx === 0 && s > 40) s += 20;
     if (s > best) best = s;
   }
@@ -85,10 +84,23 @@ export const UnifiedSearchModal: React.FC<UnifiedSearchModalProps> = ({
   const [musicTracks, setMusicTracks] = useState<MusicTrack[]>([]);
   const [musicPlaylists, setMusicPlaylists] = useState<MusicPlaylist[]>([]);
 
-  const handleSearch = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const q = query.trim();
-    if (!q) return;
+  const searchSeqRef = useRef(0);
+
+  const executeSearch = useCallback(async (rawQuery: string) => {
+    const q = rawQuery.trim();
+    if (!q) {
+      setSubmittedQuery('');
+      setMovies([]);
+      setSeries([]);
+      setMusicArtists([]);
+      setMusicAlbums([]);
+      setMusicTracks([]);
+      setMusicPlaylists([]);
+      setLoading(false);
+      return;
+    }
+
+    const seq = ++searchSeqRef.current;
     setSubmittedQuery(q);
     setLoading(true);
     try {
@@ -101,6 +113,8 @@ export const UnifiedSearchModal: React.FC<UnifiedSearchModalProps> = ({
         ).then((r) => r.json()),
         fetch(`/api/music/search?q=${encodeURIComponent(q)}`).then((r) => r.json()),
       ]);
+
+      if (searchSeqRef.current !== seq) return;
 
       setMovies(movRes.status === 'fulfilled' ? movRes.value.metas || [] : []);
       setSeries(serRes.status === 'fulfilled' ? serRes.value.metas || [] : []);
@@ -116,8 +130,38 @@ export const UnifiedSearchModal: React.FC<UnifiedSearchModalProps> = ({
         setMusicPlaylists([]);
       }
     } finally {
-      setLoading(false);
+      if (searchSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
+  }, []);
+
+  // Instant live search while typing (debounced 280ms)
+  useEffect(() => {
+    const q = query.trim();
+    if (!q) {
+      searchSeqRef.current += 1;
+      setSubmittedQuery('');
+      setMovies([]);
+      setSeries([]);
+      setMusicArtists([]);
+      setMusicAlbums([]);
+      setMusicTracks([]);
+      setMusicPlaylists([]);
+      setLoading(false);
+      return;
+    }
+    if (q.length < 2) return;
+
+    const timer = window.setTimeout(() => {
+      void executeSearch(q);
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [query, executeSearch]);
+
+  const handleSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    void executeSearch(query);
   };
 
   const qLower = normalizeSearchText(query);
@@ -137,21 +181,24 @@ export const UnifiedSearchModal: React.FC<UnifiedSearchModalProps> = ({
   );
 
   // Adapt presentation order based on what the user actually searched for:
-  // Searching for a film/series surfaces Movies/Series first; searching for a singer surfaces Artists/Albums/Songs first.
+  // Searching for a singer ("adele", "coldplay") puts Artists/Songs/Albums at the TOP and Movies/Series BELOW;
+  // Searching for a film/series ("titanic", "breaking bad") puts Movies/Series FIRST and Music AT THE END.
   const orderedSectionKeys = useMemo(() => {
     const activeQ = submittedQuery || query;
-    const movieScore = scoreCandidates(
+    const qNorm = normalizeSearchText(activeQ);
+
+    let movieScore = scoreCandidates(
       activeQ,
       movies.map((m) => m.name)
     );
-    const seriesScore = scoreCandidates(
+    let seriesScore = scoreCandidates(
       activeQ,
       series.map((s) => s.name)
     );
-    const musicScore = scoreCandidates(activeQ, [
+    let musicScore = scoreCandidates(activeQ, [
       ...musicArtists.map((a) => a.name),
       ...musicAlbums.map((al) => `${al.title} ${al.artist}`),
-      ...musicTracks.map((t) => `${t.artist} ${t.title}`),
+      ...musicTracks.map((t) => `${t.title} ${t.artist}`),
     ]);
     const tvScore = scoreCandidates(
       activeQ,
@@ -161,6 +208,51 @@ export const UnifiedSearchModal: React.FC<UnifiedSearchModalProps> = ({
       activeQ,
       matchedRadio.map((c) => c.name)
     );
+
+    if (qNorm.length >= 2) {
+      const topArtistNorm = normalizeSearchText(musicArtists[0]?.name || '');
+      const artistExact =
+        Boolean(topArtistNorm) &&
+        (topArtistNorm === qNorm ||
+          (qNorm.length >= 4 && topArtistNorm.startsWith(qNorm)) ||
+          (topArtistNorm.length >= 4 && qNorm.startsWith(topArtistNorm)));
+
+      const artistCreditMatches =
+        musicAlbums.filter((al) => normalizeSearchText(al.artist).includes(qNorm)).length +
+        musicTracks.filter((t) => normalizeSearchText(t.artist).includes(qNorm)).length;
+
+      const movieTopExact = movies.some((m, idx) => idx < 2 && normalizeSearchText(m.name) === qNorm);
+      const seriesTopExact = series.some((s, idx) => idx < 2 && normalizeSearchText(s.name) === qNorm);
+
+      const musicLooksLikeSoundtrack = [...musicAlbums.slice(0, 3), ...musicTracks.slice(0, 3)].some(
+        (item) => {
+          const txt = normalizeSearchText(
+            `${'title' in item ? item.title : ''} ${'artist' in item ? item.artist : ''}`
+          );
+          return (
+            txt.includes('soundtrack') ||
+            txt.includes('motion picture') ||
+            txt.includes('original score') ||
+            txt.includes('television series') ||
+            txt.includes('main title theme')
+          );
+        }
+      );
+
+      // Strong Artist Authority (e.g. "adele", "coldplay", "queen", "drake")
+      if (artistExact && artistCreditMatches >= 2) {
+        musicScore += 240;
+      } else if (artistCreditMatches >= 3 && !movieTopExact && !seriesTopExact) {
+        musicScore += 180;
+      }
+
+      // Strong Film/Series Title (e.g. "titanic", "breaking bad") without matching primary musician
+      if ((movieTopExact || seriesTopExact) && !artistExact) {
+        if (movieTopExact) movieScore += 190;
+        if (seriesTopExact) seriesScore += 190;
+        if (musicLooksLikeSoundtrack) musicScore = Math.max(10, musicScore - 70);
+      }
+    }
 
     const buckets: Array<{
       key: 'movies' | 'series' | 'music' | 'tv' | 'radio';

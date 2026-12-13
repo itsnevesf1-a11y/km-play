@@ -1,8 +1,6 @@
 import { useEffect, useRef } from 'react';
-import type { InputMode } from '../types/media';
 
 interface DpadOptions {
-  inputMode: InputMode;
   onBack?: () => void;
   onMediaPlayPause?: () => void;
   onMediaNext?: () => void;
@@ -24,7 +22,9 @@ function getVisibleFocusables(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>('.tv-focusable:not([disabled])')).filter(
     (el) => {
       const rect = el.getBoundingClientRect();
-      return rect.width > 0 && rect.height > 0 && el.offsetParent !== null;
+      if (rect.width <= 0 || rect.height <= 0) return false;
+      const style = window.getComputedStyle(el);
+      return style.visibility !== 'hidden' && style.pointerEvents !== 'none';
     }
   );
 }
@@ -94,7 +94,6 @@ function pickBestSpatialCandidate(
 }
 
 export function useTvDpadNavigation({
-  inputMode,
   onBack,
   onMediaPlayPause,
   onMediaNext,
@@ -104,7 +103,41 @@ export function useTvDpadNavigation({
   const wasModalOpenRef = useRef(false);
   const savedPageFocusRef = useRef<HTMLElement | null>(null);
 
-  // Save page focus when a modal opens; focus modal autofocus target; restore page focus only when modal closes
+  // Automatic hybrid Android TV / Tablet Touch focus indicator switching (zero manual toggle needed)
+  useEffect(() => {
+    const enableDpadHalo = () => document.documentElement.classList.add('tv-mode-active');
+    const disableDpadHalo = () => document.documentElement.classList.remove('tv-mode-active');
+    window.addEventListener('pointerdown', disableDpadHalo, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', disableDpadHalo);
+      void enableDpadHalo;
+    };
+  }, []);
+
+  const onBackRef = useRef(onBack);
+  onBackRef.current = onBack;
+
+  // Guard Android WebView / Capacitor / Browser Back button (popstate) so hardware Back triggers onBack inside subviews/modals
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const isSubState = activeScopeKey && activeScopeKey !== 'tab:home:false';
+    if (isSubState) {
+      try {
+        window.history.pushState({ kmPlaySub: activeScopeKey }, '');
+      } catch {
+        // Ignore restricted iframe history
+      }
+    }
+    const handlePopState = () => {
+      if (onBackRef.current) {
+        onBackRef.current();
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [activeScopeKey]);
+
+  // Save page focus when a modal opens; focus modal autofocus target; restore page focus when modal closes
   useEffect(() => {
     const root = getActiveScopeRoot();
     const isModal = root !== document.body;
@@ -129,12 +162,12 @@ export function useTvDpadNavigation({
         savedPageFocusRef.current = null;
         if (saved && document.body.contains(saved)) {
           saved.focus({ preventScroll: true });
-        } else if (inputMode === 'tv') {
+        } else {
           const activeNav = document.querySelector<HTMLElement>('[data-tv-active="true"]');
           (activeNav || getVisibleFocusables(document.body)[0])?.focus({ preventScroll: true });
         }
       } else if (
-        inputMode === 'tv' &&
+        document.documentElement.classList.contains('tv-mode-active') &&
         (!document.activeElement || document.activeElement === document.body)
       ) {
         const activeNav = document.querySelector<HTMLElement>('[data-tv-active="true"]');
@@ -142,13 +175,23 @@ export function useTvDpadNavigation({
       }
 
       wasModalOpenRef.current = currentRoot !== document.body;
-    }, 65);
+    }, 75);
 
     return () => window.clearTimeout(timer);
-  }, [activeScopeKey, inputMode]);
+  }, [activeScopeKey]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key.startsWith('Arrow') ||
+        e.key === 'Tab' ||
+        e.key === 'Select' ||
+        e.keyCode === 23 ||
+        e.keyCode === 66
+      ) {
+        document.documentElement.classList.add('tv-mode-active');
+      }
+
       const target = e.target as HTMLElement | null;
       const isTextTyping = Boolean(
         target &&
@@ -283,6 +326,14 @@ export function useTvDpadNavigation({
       if (focusables.length === 0) return;
 
       const active = document.activeElement as HTMLElement | null;
+      if (
+        active instanceof HTMLInputElement &&
+        active.type === 'range' &&
+        (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
+      ) {
+        return;
+      }
+
       const current = active && focusables.includes(active) ? active : null;
 
       if (!current) {
@@ -347,5 +398,5 @@ export function useTvDpadNavigation({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [inputMode, onBack, onMediaPlayPause, onMediaNext, onMediaPrev]);
+  }, [onBack, onMediaPlayPause, onMediaNext, onMediaPrev]);
 }

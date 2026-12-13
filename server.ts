@@ -10,6 +10,8 @@ import type { TorrentStreamEngine, TorrentStreamFile } from 'torrent-stream';
 const PORT = Number(process.env.PORT || 3000);
 const M3UPT_URL = 'https://m3upt.com/iptv';
 const CINEMETA_BASE = 'https://v3-cinemeta.strem.io';
+const PLAVIO_BASE = 'https://hd.plavio.site';
+const TV_PT_LIVE_BASE = 'https://tvs-de-portugal.fly.dev/tv';
 const TV_PORTUGUESA_BASE = 'https://tvs-de-portugal.fly.dev/portuguesa';
 const HDHUB_BASE =
   'https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyJ9';
@@ -240,12 +242,12 @@ async function fetchItunesCover(
 }
 
 // ============================================================================
-// TV & RADIO (Strictly Separated: CNN #1 in TV, Mega Hits #1 in Radio)
+// TV & RADIO (Addon Order: CNN #1 in TV, Mega Hits #1 in Radio + All Working Addon Channels)
 // ============================================================================
 function tvPriority(name: string): number {
   const n = normalizeStr(name);
   if (n.includes('radio') || n.includes('antena1') || n.includes('antena2') || n.includes('antena3')) {
-    return 999;
+    return 9999;
   }
   if (n.startsWith('cnnportugal')) return 0;
   if (n === 'rtp1' || n.startsWith('rtp1')) return 1;
@@ -267,10 +269,7 @@ function tvPriority(name: string): number {
   if (n.startsWith('sicaltadefinicao')) return 17;
   if (n.startsWith('artv')) return 18;
   if (n === 'cnn' || n.startsWith('cnninternational')) return 20;
-  if (n.startsWith('rakutentvtopmovies')) return 25;
-  if (n.startsWith('mytimemovienetwork')) return 26;
-  if (n.startsWith('lovenature')) return 27;
-  return 999;
+  return 100;
 }
 
 function radioRank(name: string): number {
@@ -298,7 +297,36 @@ function radioRank(name: string): number {
   if (n.includes('comercialrock')) return 14;
   if (n.includes('batidafm')) return 15;
   if (n.includes('cidadehiphop')) return 16;
-  return 999;
+  return 100;
+}
+
+function resolvePreferredRadioDirectUrl(line: string, channelName: string): string | null {
+  const lower = line.toLowerCase();
+  const n = normalizeStr(channelName);
+
+  // Bauermedia HLS (.aac/playlist.m3u8) -> clean Icecast MP3 (zero XML-in-EXTINF / ADTS MSE glitches)
+  const bauerMatch = line.match(/https?:\/\/stream-hls\.bauermedia\.pt\/([^/]+)\.aac\/playlist\.m3u8/i);
+  if (bauerMatch?.[1]) {
+    return `https://stream-icy.bauermedia.pt/${bauerMatch[1]}.mp3`;
+  }
+
+  // Observador StreamTheWorld HLS -> direct MP3
+  if (lower.includes('observador_adp') || n.includes('observador')) {
+    return 'https://playerservices.streamtheworld.com/api/livestream-redirect/OBSERVADOR.mp3';
+  }
+
+  // RFM direct MP3
+  if (n === 'radiorfm' || n === 'rfm') {
+    return 'https://25703.live.streamtheworld.com/RFM.mp3';
+  }
+
+  // RTP Antena 1 / 2 / 3 HLS -> direct Radiocast MP3
+  const rtpRadioMatch = line.match(/https?:\/\/streaming-live\.rtp\.pt\/liveradio\/(antena[123]\w*)\/playlist\.m3u8/i);
+  if (rtpRadioMatch?.[1]) {
+    return `https://radiocast.rtp.pt/${rtpRadioMatch[1]}.mp3`;
+  }
+
+  return null;
 }
 
 interface ParsedM3uChannel {
@@ -311,8 +339,92 @@ interface ParsedM3uChannel {
   logoUrl: string;
   group: string;
   priority: number;
+  addonOrder: number;
   clearKey: { kid: string; key: string } | null;
   headers: { userAgent?: string; origin?: string; referer?: string };
+}
+
+async function fetchTvPortuguesaLiveStream(channelId: string): Promise<{
+  streamUrl: string;
+  playbackUrl: string;
+  streamFormat: 'hls' | 'dash';
+  headers: { userAgent?: string; origin?: string; referer?: string };
+} | null> {
+  const data = await fetchJson<{
+    streams?: Array<{
+      url?: string;
+      behaviorHints?: {
+        proxyHeaders?: { request?: Record<string, string> };
+      };
+    }>;
+  }>(`${TV_PT_LIVE_BASE}/stream/tv/${encodeURIComponent(channelId)}.json`, {}, 7000);
+
+  const stream = (data.streams || []).find((s) => s.url && isSafeHttpUrl(s.url));
+  if (!stream?.url) return null;
+
+  const reqHdrs = stream.behaviorHints?.proxyHeaders?.request || {};
+  const headers: { userAgent?: string; origin?: string; referer?: string } = {
+    userAgent: reqHdrs['User-Agent'] || reqHdrs['user-agent'],
+    origin: reqHdrs['Origin'] || reqHdrs['origin'],
+    referer: reqHdrs['Referer'] || reqHdrs['referer'],
+  };
+
+  let resolvedUrl = stream.url;
+  if (resolvedUrl.includes('iol.pt/') && resolvedUrl.includes('wmsAuthSign=')) {
+    const freshToken = await getIolFreshToken(false);
+    if (freshToken) resolvedUrl = replaceWmsToken(resolvedUrl, freshToken);
+  }
+
+  const isMpd = resolvedUrl.toLowerCase().includes('.mpd');
+  const streamFormat: 'hls' | 'dash' = isMpd ? 'dash' : 'hls';
+  const playbackUrl = isMpd
+    ? buildProxyUrl('/api/proxy/mpd', resolvedUrl, headers)
+    : buildProxyUrl('/api/proxy/hls', resolvedUrl, headers);
+
+  return { streamUrl: resolvedUrl, playbackUrl, streamFormat, headers };
+}
+
+async function fetchTvPortuguesaAddonChannels(): Promise<ParsedM3uChannel[]> {
+  const results: ParsedM3uChannel[] = [];
+  const catalogData = await fetchJson<{
+    metas?: Array<{ id: string; name: string; poster?: string; genres?: string[] }>;
+  }>(`${TV_PT_LIVE_BASE}/catalog/tv/tv-pt.json`, {}, 7000);
+
+  const metas = catalogData.metas || [];
+  const streamResponses = await Promise.allSettled(
+    metas.map((entry) => fetchTvPortuguesaLiveStream(entry.id))
+  );
+
+  metas.forEach((entry, idx) => {
+    const res = streamResponses[idx];
+    if (res.status !== 'fulfilled' || !res.value) return;
+    const resolved = res.value;
+    const displayName =
+      entry.name === 'V+'
+        ? 'V+ TVI'
+        : entry.name === 'RTP1'
+          ? 'RTP 1'
+          : entry.name === 'RTP2'
+            ? 'RTP 2'
+            : entry.name;
+
+    results.push({
+      id: entry.id,
+      name: displayName,
+      mode: 'tv',
+      streamUrl: resolved.streamUrl,
+      playbackUrl: resolved.playbackUrl,
+      streamFormat: resolved.streamFormat,
+      logoUrl: entry.poster || '',
+      group: entry.genres?.[0] ? `${entry.genres[0]} · TV Portuguesa` : 'TVs de Portugal',
+      priority: idx,
+      addonOrder: idx,
+      clearKey: null,
+      headers: resolved.headers,
+    });
+  });
+
+  return results;
 }
 
 async function fetchTvRadioChannels(forceRefresh = false): Promise<{
@@ -320,19 +432,21 @@ async function fetchTvRadioChannels(forceRefresh = false): Promise<{
   radio: ParsedM3uChannel[];
 }> {
   if (!forceRefresh) {
-    const cached = getCached<{ tv: ParsedM3uChannel[]; radio: ParsedM3uChannel[] }>('m3upt:channels:v4');
+    const cached = getCached<{ tv: ParsedM3uChannel[]; radio: ParsedM3uChannel[] }>('m3upt:channels:v8');
     if (cached) return cached;
   }
 
-  const resp = await fetch(M3UPT_URL, {
-    headers: { 'User-Agent': 'KM-Play/3.0' },
-    signal: AbortSignal.timeout(12000),
-  });
-  if (!resp.ok) throw new Error(`Playlist M3UPT respondeu HTTP ${resp.status}`);
-  const text = await resp.text();
-  const lines = text.split(/\r?\n/);
+  const [tvPtAddonList, m3uText] = await Promise.all([
+    fetchTvPortuguesaAddonChannels().catch(() => [] as ParsedM3uChannel[]),
+    fetch(M3UPT_URL, {
+      headers: { 'User-Agent': 'KM-Play/3.0' },
+      signal: AbortSignal.timeout(12000),
+    })
+      .then(async (r) => (r.ok ? r.text() : ''))
+      .catch(() => ''),
+  ]);
 
-  const tvList: ParsedM3uChannel[] = [];
+  const lines = m3uText ? m3uText.split(/\r?\n/) : [];
   const radioList: ParsedM3uChannel[] = [];
 
   let currentName = '';
@@ -342,6 +456,7 @@ async function fetchTvRadioChannels(forceRefresh = false): Promise<{
   let isRadio = false;
   let headers: { userAgent?: string; origin?: string; referer?: string } = {};
   let clearKey: { kid: string; key: string } | null = null;
+  let addonSeq = tvPtAddonList.length + 100;
 
   const extractAttr = (line: string, key: string) => {
     const regex = new RegExp(`${key}="([^"]*)"`, 'i');
@@ -388,49 +503,32 @@ async function fetchTvRadioChannels(forceRefresh = false): Promise<{
         const lower = line.toLowerCase();
         const isMpd = lower.includes('.mpd');
         const isHls = lower.includes('.m3u8');
+        const grpLower = currentGroup.toLowerCase();
 
         if (isRadio) {
           const rank = radioRank(currentName);
-          if (rank < 999) {
-            const streamFormat = isHls ? 'hls' : 'audio';
-            const playbackUrl = isHls
-              ? buildProxyUrl('/api/proxy/hls', line, headers)
-              : buildProxyUrl('/api/proxy/stream', line, headers);
-            radioList.push({
-              id: currentId || `radio-${normalizeStr(currentName)}-${radioList.length}`,
-              name: currentName,
-              mode: 'radio',
-              streamUrl: line,
-              playbackUrl,
-              streamFormat,
-              logoUrl: currentLogo,
-              group: 'Rádios',
-              priority: rank,
-              clearKey: null,
-              headers,
-            });
-          }
-        } else {
-          const prio = tvPriority(currentName);
-          if (prio < 999) {
-            const streamFormat = isMpd ? 'dash' : 'hls';
-            const playbackUrl = isMpd
-              ? buildProxyUrl('/api/proxy/mpd', line, headers)
-              : buildProxyUrl('/api/proxy/hls', line, headers);
-            tvList.push({
-              id: currentId || `tv-${normalizeStr(currentName)}-${tvList.length}`,
-              name: currentName,
-              mode: 'tv',
-              streamUrl: line,
-              playbackUrl,
-              streamFormat,
-              logoUrl: currentLogo,
-              group: 'TV em Direto',
-              priority: prio,
-              clearKey,
-              headers,
-            });
-          }
+          const directMp3 = resolvePreferredRadioDirectUrl(line, currentName);
+          const effectiveUrl = directMp3 || line;
+          const useAudio = Boolean(directMp3) || !isHls;
+          const streamFormat: 'hls' | 'audio' = useAudio ? 'audio' : 'hls';
+          const playbackUrl =
+            streamFormat === 'hls'
+              ? buildProxyUrl('/api/proxy/hls', effectiveUrl, headers)
+              : buildProxyUrl('/api/proxy/stream', effectiveUrl, headers);
+          radioList.push({
+            id: currentId || `radio-${normalizeStr(currentName)}-${radioList.length}`,
+            name: currentName,
+            mode: 'radio',
+            streamUrl: effectiveUrl,
+            playbackUrl,
+            streamFormat,
+            logoUrl: currentLogo,
+            group: currentGroup || 'Rádios',
+            priority: rank,
+            addonOrder: addonSeq++,
+            clearKey: null,
+            headers,
+          });
         }
       }
       currentName = '';
@@ -459,6 +557,7 @@ async function fetchTvRadioChannels(forceRefresh = false): Promise<{
       logoUrl: 'https://raw.githubusercontent.com/LITUATUI/M3UPT/main/logos/logo_megafm_new.png',
       group: 'Rádios',
       priority: 0,
+      addonOrder: -1,
       clearKey: null,
       headers: {},
     });
@@ -478,7 +577,7 @@ async function fetchTvRadioChannels(forceRefresh = false): Promise<{
       const r = await fetch(ch.streamUrl, {
         headers: fetchHeaders,
         redirect: 'follow',
-        signal: AbortSignal.timeout(4500),
+        signal: AbortSignal.timeout(3500),
       });
       if (!r.ok) {
         await r.body?.cancel();
@@ -509,10 +608,6 @@ async function fetchTvRadioChannels(forceRefresh = false): Promise<{
           .find((l) => l && !l.startsWith('#'));
         if (firstEntry) {
           let targetUrl = new URL(firstEntry, finalUrl).toString();
-          if (targetUrl.includes('iol.pt/') && targetUrl.includes('wmsAuthSign=')) {
-            const freshToken = await getIolFreshToken();
-            if (freshToken) targetUrl = replaceWmsToken(targetUrl, freshToken);
-          }
           const subHeaders = { ...fetchHeaders };
           if (!targetUrl.toLowerCase().includes('.m3u8')) {
             subHeaders['Range'] = 'bytes=0-64';
@@ -520,7 +615,7 @@ async function fetchTvRadioChannels(forceRefresh = false): Promise<{
           let subRes = await fetch(targetUrl, {
             headers: subHeaders,
             redirect: 'follow',
-            signal: AbortSignal.timeout(4500),
+            signal: AbortSignal.timeout(3500),
           });
           if (subRes.status === 403 && targetUrl.includes('iol.pt/')) {
             await subRes.body?.cancel().catch(() => {});
@@ -530,7 +625,7 @@ async function fetchTvRadioChannels(forceRefresh = false): Promise<{
               subRes = await fetch(targetUrl, {
                 headers: subHeaders,
                 redirect: 'follow',
-                signal: AbortSignal.timeout(4500),
+                signal: AbortSignal.timeout(3500),
               });
             }
           }
@@ -542,30 +637,8 @@ async function fetchTvRadioChannels(forceRefresh = false): Promise<{
 
       if (ch.streamFormat === 'dash') {
         if (!bodyText.includes('<MPD')) return false;
-        // Skip Widevine/PlayReady-only streams without ClearKey
         if (/<ContentProtection/i.test(bodyText) && !ch.clearKey) {
           return false;
-        }
-        const baseMatch = bodyText.match(/<BaseURL>([^<]+)<\/BaseURL>/i);
-        const baseDir = baseMatch
-          ? new URL(baseMatch[1].trim(), finalUrl).toString()
-          : finalUrl.slice(0, finalUrl.lastIndexOf('/') + 1);
-        const repMatch = bodyText.match(/<Representation[^>]*\sid="([^"]+)"/i);
-        const initMatch = bodyText.match(/initialization="([^"]+)"/i);
-        if (initMatch?.[1]) {
-          const samplePath = initMatch[1]
-            .replace(/\$RepresentationID\$/g, repMatch?.[1] || '1')
-            .replace(/\$Number\$/g, '0');
-          if (!samplePath.includes('$')) {
-            const initUrl = new URL(samplePath, baseDir).toString();
-            const initRes = await fetch(initUrl, {
-              headers: { ...fetchHeaders, Range: 'bytes=0-64' },
-              redirect: 'follow',
-              signal: AbortSignal.timeout(4000),
-            });
-            await initRes.body?.cancel().catch(() => {});
-            if (!initRes.ok) return false;
-          }
         }
         return true;
       }
@@ -577,7 +650,7 @@ async function fetchTvRadioChannels(forceRefresh = false): Promise<{
 
   const probeBatch = async (items: ParsedM3uChannel[]) => {
     const alive: ParsedM3uChannel[] = [];
-    const batchSize = 10;
+    const batchSize = 20;
     for (let i = 0; i < items.length; i += batchSize) {
       const slice = items.slice(i, i + batchSize);
       const results = await Promise.all(slice.map((ch) => probeChannelAlive(ch)));
@@ -588,34 +661,23 @@ async function fetchTvRadioChannels(forceRefresh = false): Promise<{
     return alive;
   };
 
-  const prefilteredTv = tvList
-    .filter((item) => item.mode === 'tv')
-    .sort((a, b) => a.priority - b.priority || a.name.localeCompare(b.name));
-
-  const seenRadios = new Set<number>();
-  const dedupedRadio = radioList
-    .sort((a, b) => a.priority - b.priority || a.name.localeCompare(b.name))
+  const seenRadioName = new Set<string>();
+  const sortedRadioRaw = radioList
+    .filter((item) => item.mode === 'radio')
+    .sort((a, b) => a.priority - b.priority || a.addonOrder - b.addonOrder)
     .filter((item) => {
-      if (item.mode !== 'radio') return false;
-      if (seenRadios.has(item.priority)) return false;
-      seenRadios.add(item.priority);
+      const key = normalizeStr(item.name);
+      if (seenRadioName.has(key)) return false;
+      seenRadioName.add(key);
       return true;
     });
 
-  const [probedTv, sortedRadio] = await Promise.all([
-    probeBatch(prefilteredTv),
-    probeBatch(dedupedRadio),
-  ]);
+  const sortedRadio = await probeBatch(sortedRadioRaw.slice(0, 60));
 
-  const seenTv = new Set<string>();
-  const sortedTv = probedTv.filter((item) => {
-    const baseKey = normalizeStr(item.name.replace(/\([^)]*\)/g, ''));
-    if (seenTv.has(baseKey)) return false;
-    seenTv.add(baseKey);
-    return true;
-  });
+  // Strictly use TVs de Portugal addon channels in exact addon order without hiding geo-CDN channels
+  const sortedTv = [...tvPtAddonList].sort((a, b) => a.addonOrder - b.addonOrder);
 
-  return setCached('m3upt:channels:v4', { tv: sortedTv, radio: sortedRadio }, 10 * 60 * 1000);
+  return setCached('m3upt:channels:v8', { tv: sortedTv, radio: sortedRadio }, 3 * 60 * 1000);
 }
 
 // ============================================================================
@@ -1022,7 +1084,9 @@ function parseLrc(lrc: string): Array<{ timeSec: number; text: string }> {
 
 function convertSrtToVtt(srt: string): string {
   const clean = srt.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-  const vttBody = clean.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
+  const vttBody = clean.replace(/(\d{1,2}):(\d{2}:\d{2}),(\d{3})/g, (_m, h, ms, frac) => {
+    return `${String(h).padStart(2, '0')}:${ms}.${frac}`;
+  });
   return `WEBVTT\n\n${vttBody}\n`;
 }
 
@@ -1030,7 +1094,7 @@ async function createServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
-  // 1. Live TV & Radio API (Strictly separated)
+  // 1. Live TV & Radio API (Strictly TVs de Portugal addon for TV, M3UPT for Radio)
   app.get('/api/tv-radio', async (req: Request, res: Response) => {
     try {
       const refresh = req.query.refresh === '1';
@@ -1038,6 +1102,25 @@ async function createServer() {
       res.json(data);
     } catch (err) {
       res.status(502).json({ error: (err as Error).message || 'Falha ao carregar TV/Rádio.' });
+    }
+  });
+
+  // 1b. Fresh token/URL resolver for a specific TVs de Portugal channel on tune/retry
+  app.get('/api/tv/resolve', async (req: Request, res: Response) => {
+    const channelId = String(req.query.id || '').trim();
+    if (!channelId) {
+      res.status(400).json({ error: 'ID de canal em falta' });
+      return;
+    }
+    try {
+      const resolved = await fetchTvPortuguesaLiveStream(channelId);
+      if (!resolved) {
+        res.status(404).json({ error: 'Stream não encontrado no addon TVs de Portugal.' });
+        return;
+      }
+      res.json(resolved);
+    } catch (err) {
+      res.status(502).json({ error: (err as Error).message || 'Falha ao resolver canal.' });
     }
   });
 
@@ -1065,10 +1148,7 @@ async function createServer() {
       if (referer) fetchHeaders['Referer'] = referer;
 
       let targetRequestUrl = parsed.toString();
-      if (targetRequestUrl.includes('iol.pt/') && targetRequestUrl.includes('wmsAuthSign=')) {
-        const freshToken = await getIolFreshToken();
-        if (freshToken) targetRequestUrl = replaceWmsToken(targetRequestUrl, freshToken);
-      }
+      let swappedIolToken: string | null = null;
 
       let upstream = await fetch(targetRequestUrl, {
         headers: fetchHeaders,
@@ -1078,6 +1158,7 @@ async function createServer() {
       if (upstream.status === 403 && targetRequestUrl.includes('iol.pt/')) {
         const freshToken = await getIolFreshToken(true);
         if (freshToken) {
+          swappedIolToken = freshToken;
           targetRequestUrl = replaceWmsToken(targetRequestUrl, freshToken);
           upstream = await fetch(targetRequestUrl, {
             headers: fetchHeaders,
@@ -1094,14 +1175,21 @@ async function createServer() {
       const finalUrl = upstream.url || targetRequestUrl;
       const contentType = upstream.headers.get('content-type') || 'application/vnd.apple.mpegurl';
       const body = await upstream.text();
-      const freshIolToken = body.includes('iol.pt/') && body.includes('wmsAuthSign=')
-        ? await getIolFreshToken()
-        : null;
+      const trimmedLower = body.trimStart().toLowerCase();
+      if (
+        !body.includes('#EXT') &&
+        (contentType.toLowerCase().includes('text/html') ||
+          trimmedLower.startsWith('<!doctype') ||
+          trimmedLower.startsWith('<html'))
+      ) {
+        res.status(502).send('Upstream devolveu HTML em vez de playlist HLS');
+        return;
+      }
 
       const resolveTarget = (rel: string) => {
         try {
           const abs = new URL(rel, finalUrl).toString();
-          return freshIolToken ? replaceWmsToken(abs, freshIolToken) : abs;
+          return swappedIolToken ? replaceWmsToken(abs, swappedIolToken) : abs;
         } catch {
           return rel;
         }
@@ -1113,6 +1201,13 @@ async function createServer() {
           const trimmed = line.trim();
           if (!trimmed) return line;
           if (trimmed.startsWith('#')) {
+            // Strip XML payloads injected into #EXTINF lines (e.g. Bauermedia <RadioInfo>) so Hls.js never errors
+            if (trimmed.toUpperCase().startsWith('#EXTINF:') && trimmed.includes('<')) {
+              const colonSplit = trimmed.split(',');
+              if (colonSplit.length > 1) {
+                return `${colonSplit[0]},`;
+              }
+            }
             return line.replace(/URI="([^"]+)"/g, (_m, uri) => {
               const abs = resolveTarget(uri);
               const endpoint = abs.toLowerCase().includes('.m3u8')
@@ -1169,6 +1264,10 @@ async function createServer() {
       const finalUrl = upstream.url || parsed.toString();
       const defaultBaseDir = finalUrl.slice(0, finalUrl.lastIndexOf('/') + 1);
       let mpdXml = await upstream.text();
+      if (!mpdXml.includes('<MPD')) {
+        res.status(502).send('Upstream não devolveu manifesto DASH válido');
+        return;
+      }
 
       const encodeRelBase = (targetDir: string) => {
         const meta = Buffer.from(
@@ -1278,6 +1377,18 @@ async function createServer() {
             signal: AbortSignal.timeout(25000),
           });
         }
+      }
+
+      if (upstream.status >= 400) {
+        await upstream.body?.cancel().catch(() => {});
+        res.status(upstream.status).send(`Upstream HTTP ${upstream.status}`);
+        return;
+      }
+      const upstreamCt = (upstream.headers.get('content-type') || '').toLowerCase();
+      if (upstreamCt.includes('text/html') || upstreamCt.includes('application/xhtml+xml')) {
+        await upstream.body?.cancel().catch(() => {});
+        res.status(502).send('Upstream devolveu HTML em vez de stream de media');
+        return;
       }
 
       res.status(upstream.status);
@@ -1479,7 +1590,7 @@ async function createServer() {
     }
   });
 
-  // 7. NuvioTV Stream Aggregation (HDHub #1 -> TV Portuguesa #2 -> Torrentio #3 -> Custom)
+  // 7. NuvioTV Stream Aggregation (Plavio #1 -> Torrentio #2 -> HDHub #3 -> TV Portuguesa #4 -> Custom)
   app.post('/api/nuvio/streams', async (req: Request, res: Response) => {
     const type = req.body?.type === 'series' ? 'series' : 'movie';
     const contentId = String(req.body?.id || '').trim();
@@ -1488,9 +1599,10 @@ async function createServer() {
     )
       ? req.body.addons
       : [
+          { id: 'plavio', name: 'Plavio', endpoint: PLAVIO_BASE },
+          { id: 'torrentio', name: 'Torrentio', endpoint: TORRENTIO_BASE },
           { id: 'hdhub', name: 'HDHub', endpoint: HDHUB_BASE },
           { id: 'tv-portuguesa', name: 'TV Portuguesa', endpoint: TV_PORTUGUESA_BASE },
-          { id: 'torrentio', name: 'Torrentio', endpoint: TORRENTIO_BASE },
         ];
 
     if (!contentId) {
@@ -1499,10 +1611,11 @@ async function createServer() {
     }
 
     const addonPriority = (id: string) => {
-      if (id === 'hdhub') return 0;
-      if (id === 'tv-portuguesa') return 1;
-      if (id === 'torrentio') return 2;
-      return 3;
+      if (id === 'plavio') return 0;
+      if (id === 'torrentio') return 1;
+      if (id === 'hdhub') return 2;
+      if (id === 'tv-portuguesa') return 3;
+      return 4;
     };
 
     const addons = [...rawAddons].sort((a, b) => addonPriority(a.id) - addonPriority(b.id));
@@ -1519,19 +1632,47 @@ async function createServer() {
         case '480P':
           return 1;
         default:
-          return 0;
+          return 2;
       }
+    };
+
+    const nonVideoExtRegex = /\.(zip|rar|7z|tar|gz|iso|txt|nfo|srt|ass|sub)(?:$|[?#&])/i;
+
+    const directPlayabilityScore = (
+      streamFormat: 'mp4' | 'hls' | 'dash' | undefined,
+      combinedText: string,
+      url: string
+    ) => {
+      let score = 0;
+      const lowerText = `${combinedText} ${url}`.toLowerCase();
+      if (streamFormat === 'hls') score += 110;
+      else if (streamFormat === 'dash') score += 65;
+      else if (lowerText.includes('.mp4') || /\b(x264|h264|avc|aac)\b/.test(lowerText)) score += 95;
+      if (lowerText.includes('.mkv') || /\b(x265|hevc|ac3|eac3|dts|truehd)\b/.test(lowerText)) {
+        score -= 55;
+      }
+      if (/\b(pt-pt|pt-br|portugu[eê]s|tuga)\b/.test(lowerText)) score += 45;
+      else if (/\b(multi|dual|eng|english)\b/.test(lowerText)) score += 15;
+      else if (/\b(hindi|hin|tamil|telugu|malayalam|kannada)\b/.test(lowerText)) score -= 50;
+      return score;
     };
 
     const groups = await Promise.all(
       addons.map(async (addon) => {
-        const base = addon.endpoint.replace(/\/manifest\.json$/, '').replace(/\/$/, '');
+        const rawEndpoint = String(
+          (addon as { endpoint?: string; baseUrl?: string })?.endpoint ||
+            (addon as { baseUrl?: string })?.baseUrl ||
+            ''
+        );
+        const base = rawEndpoint.replace(/\/manifest\.json$/, '').replace(/\/$/, '');
         if (!isSafeHttpUrl(base)) {
           return { addonId: addon.id, addonName: addon.name, streams: [], error: 'URL inválido' };
         }
         try {
           const url = `${base}/stream/${type}/${encodeURIComponent(contentId)}.json`;
-          const data = await fetchJson<{ streams?: Array<Record<string, unknown>> }>(url, {}, 10000);
+          const data = await fetchJson<{ streams?: Array<Record<string, unknown>> }>(url, {}, 11000);
+          const seenUrls = new Set<string>();
+
           const streams = (data.streams || [])
             .map((row) => {
               const streamUrl = typeof row.url === 'string' ? row.url : undefined;
@@ -1540,7 +1681,7 @@ async function createServer() {
               const name = String(row.name || addon.name);
               const rawTitle = String(row.description || row.title || row.name || 'Fonte');
 
-              // Filter out donation / discord promotional links from HDHub
+              // Filter out donation / discord promotional links
               if (
                 externalUrl &&
                 (externalUrl.includes('donation') ||
@@ -1551,23 +1692,37 @@ async function createServer() {
                 return null;
               }
 
-              const behaviorHints = (row.behaviorHints || {}) as { filename?: string };
+              const behaviorHints = (row.behaviorHints || {}) as {
+                filename?: string;
+                proxyHeaders?: { request?: Record<string, string> };
+              };
               const fileName =
                 typeof row.fileName === 'string' ? row.fileName : behaviorHints.filename;
 
               const combinedText = `${name} ${rawTitle} ${fileName || ''}`;
-              // Exclude all 4K / 2160p / UHD sources
-              if (/\b(2160p|4k|uhd)\b/i.test(combinedText)) {
+              // Exclude all 4K / 2160p / UHD sources and non-playable archives (.zip/.rar/etc.)
+              if (
+                /\b(2160p|4k|uhd)\b/i.test(combinedText) ||
+                (streamUrl && nonVideoExtRegex.test(streamUrl)) ||
+                (fileName && nonVideoExtRegex.test(fileName))
+              ) {
                 return null;
+              }
+
+              if (streamUrl) {
+                if (seenUrls.has(streamUrl)) return null;
+                seenUrls.add(streamUrl);
               }
 
               const qMatch = combinedText.match(/\b(1080p|720p|480p)\b/i);
               const quality = qMatch ? qMatch[1].toUpperCase() : 'AUTO';
-              const sMatch = combinedText.match(/(?:👤\s*|seeders?\s*[:=]?\s*)(\d+)/i);
+              const sMatch = combinedText.match(/(?:👤\s*|seeders?\s*[:=]?\s*|seeds?\s*[:=]?\s*)(\d+)/i);
               const seeders = Number(row.seeders ?? (sMatch ? sMatch[1] : 0)) || 0;
 
               const isDirectHttp =
-                streamUrl && (streamUrl.startsWith('http://') || streamUrl.startsWith('https://'));
+                Boolean(streamUrl) &&
+                (streamUrl!.startsWith('http://') || streamUrl!.startsWith('https://')) &&
+                Boolean(isSafeHttpUrl(streamUrl!));
               const kind: 'direct' | 'embed' | 'torrent' = isDirectHttp
                 ? 'direct'
                 : externalUrl
@@ -1587,10 +1742,30 @@ async function createServer() {
                     }`
                   : undefined;
 
-              const directProxyEndpoint =
-                isDirectHttp && streamUrl!.toLowerCase().includes('.m3u8')
-                  ? '/api/proxy/hls'
-                  : '/api/proxy/stream';
+              const reqHdrs = behaviorHints.proxyHeaders?.request || {};
+              const proxyHeaders = {
+                userAgent: reqHdrs['User-Agent'] || reqHdrs['user-agent'],
+                origin: reqHdrs['Origin'] || reqHdrs['origin'],
+                referer: reqHdrs['Referer'] || reqHdrs['referer'],
+              };
+
+              const lowerUrl = (streamUrl || '').toLowerCase();
+              let streamFormat: 'mp4' | 'hls' | 'dash' | undefined;
+              let directProxyEndpoint: '/api/proxy/hls' | '/api/proxy/mpd' | '/api/proxy/stream' =
+                '/api/proxy/stream';
+
+              if (isDirectHttp) {
+                if (lowerUrl.includes('.m3u8')) {
+                  streamFormat = 'hls';
+                  directProxyEndpoint = '/api/proxy/hls';
+                } else if (lowerUrl.includes('.mpd')) {
+                  streamFormat = 'dash';
+                  directProxyEndpoint = '/api/proxy/mpd';
+                } else {
+                  streamFormat = 'mp4';
+                  directProxyEndpoint = '/api/proxy/stream';
+                }
+              }
 
               return {
                 addonId: addon.id,
@@ -1601,8 +1776,9 @@ async function createServer() {
                 kind,
                 url: streamUrl,
                 playbackUrl: isDirectHttp
-                  ? buildProxyUrl(directProxyEndpoint, streamUrl!)
+                  ? buildProxyUrl(directProxyEndpoint, streamUrl!, proxyHeaders)
                   : undefined,
+                streamFormat,
                 torrentStreamUrl,
                 externalUrl,
                 infoHash,
@@ -1610,16 +1786,29 @@ async function createServer() {
                 fileIdx: parsedFileIdx,
                 fileName,
                 seeders,
+                _playScore: isDirectHttp
+                  ? directPlayabilityScore(streamFormat, combinedText, streamUrl!)
+                  : 0,
               };
             })
             .filter((s): s is NonNullable<typeof s> => Boolean(s && (s.url || s.externalUrl || s.infoHash)))
             .sort((a, b) => {
-              if (a.kind === 'direct' && b.kind !== 'direct') return -1;
-              if (b.kind === 'direct' && a.kind !== 'direct') return 1;
+              const kindOrder = (k: 'direct' | 'embed' | 'torrent') =>
+                k === 'direct' ? 0 : k === 'embed' ? 1 : 2;
+              const ko = kindOrder(a.kind) - kindOrder(b.kind);
+              if (ko !== 0) return ko;
+              if (a.kind === 'torrent' && b.kind === 'torrent') {
+                if (b.seeders !== a.seeders) return b.seeders - a.seeders;
+                return qualityRank(b.quality) - qualityRank(a.quality);
+              }
+              if (a.kind === 'direct' && b.kind === 'direct') {
+                if (b._playScore !== a._playScore) return b._playScore - a._playScore;
+              }
               const qr = qualityRank(b.quality) - qualityRank(a.quality);
               if (qr !== 0) return qr;
               return b.seeders - a.seeders;
-            });
+            })
+            .map(({ _playScore: _ps, ...clean }) => clean);
 
           return { addonId: addon.id, addonName: addon.name, streams };
         } catch (err) {
@@ -1636,48 +1825,98 @@ async function createServer() {
     res.json({ groups });
   });
 
-  // 8. OpenSubtitles v3 (Strictly prioritizes PT-PT & PT-BR first!)
+  // 8. OpenSubtitles v3 + Plavio Subtitles (Prioritizes PT-PT & PT-BR first + smart matching by stream release hints)
   app.get('/api/nuvio/subtitles', async (req: Request, res: Response) => {
     const type = req.query.type === 'series' ? 'series' : 'movie';
     const id = String(req.query.id || '').trim();
+    const streamHint = String(req.query.hint || '').toLowerCase();
     if (!id) {
       res.json({ subtitles: [] });
       return;
     }
     try {
-      const url = `${OPENSUBTITLES_BASE}/subtitles/${type}/${encodeURIComponent(id)}.json`;
-      const data = await fetchJson<{ subtitles?: Array<Record<string, unknown>> }>(url, {}, 9000);
+      const [osRes, plavioRes] = await Promise.allSettled([
+        fetchJson<{ subtitles?: Array<Record<string, unknown>> }>(
+          `${OPENSUBTITLES_BASE}/subtitles/${type}/${encodeURIComponent(id)}.json`,
+          {},
+          9000
+        ),
+        fetchJson<{ subtitles?: Array<Record<string, unknown>> }>(
+          `${PLAVIO_BASE}/subtitles/${type}/${encodeURIComponent(id)}.json`,
+          {},
+          6000
+        ),
+      ]);
+
+      const rawSubs = [
+        ...(osRes.status === 'fulfilled' ? osRes.value.subtitles || [] : []),
+        ...(plavioRes.status === 'fulfilled' ? plavioRes.value.subtitles || [] : []),
+      ];
+
       const langMap: Record<string, string> = {
         por: 'Português (PT)',
+        pt: 'Português (PT)',
         pob: 'Português (BR)',
+        pb: 'Português (BR)',
         eng: 'Inglês',
+        en: 'Inglês',
         spa: 'Espanhol',
+        es: 'Espanhol',
         fre: 'Francês',
+        fr: 'Francês',
       };
       const priorityLang = (l: string) => {
-        if (l === 'por') return 0;
-        if (l === 'pob') return 1;
-        if (l === 'eng') return 2;
-        if (l === 'spa') return 3;
-        return 9;
+        if (l === 'por' || l === 'pt') return 1000;
+        if (l === 'pob' || l === 'pb') return 850;
+        if (l === 'eng' || l === 'en') return 250;
+        if (l === 'spa' || l === 'es') return 120;
+        return 0;
       };
 
-      const subtitles = (data.subtitles || [])
+      const hintTokens = Array.from(
+        new Set(
+          streamHint
+            .split(/[^a-z0-9]+/)
+            .filter((t) => t.length >= 2)
+        )
+      );
+
+      const seenUrls = new Set<string>();
+      const subtitles = rawSubs
         .map((s) => {
           const lang = String(s.lang || 'und').toLowerCase();
           const subUrl = String(s.url || '');
+          const fileName = String(
+            s.subtitleFileName || s.SubFileName || s.movieReleaseName || s.MovieReleaseName || `Legenda (${lang})`
+          );
+          const releaseName = String(s.movieReleaseName || s.MovieReleaseName || fileName);
+          let matchScore = priorityLang(lang);
+          if (hintTokens.length > 0) {
+            const subText = `${fileName} ${releaseName}`.toLowerCase();
+            for (const tok of hintTokens) {
+              if (subText.includes(tok)) {
+                matchScore += tok.length >= 4 ? 45 : 20;
+              }
+            }
+          }
           return {
             id: String(s.id || subUrl),
-            lang,
+            lang: lang === 'pt' ? 'por' : lang === 'pb' ? 'pob' : lang === 'en' ? 'eng' : lang,
             langLabel: langMap[lang] || lang.toUpperCase(),
             url: subUrl,
             vttUrl: `/api/subtitles/vtt?url=${encodeURIComponent(subUrl)}`,
-            fileName: String(s.subtitleFileName || s.movieReleaseName || `Legenda (${lang})`),
+            fileName,
+            releaseName,
+            matchScore,
           };
         })
-        .filter((s) => isSafeHttpUrl(s.url))
-        .sort((a, b) => priorityLang(a.lang) - priorityLang(b.lang))
-        .slice(0, 24);
+        .filter((s) => {
+          if (!isSafeHttpUrl(s.url) || seenUrls.has(s.url)) return false;
+          seenUrls.add(s.url);
+          return true;
+        })
+        .sort((a, b) => b.matchScore - a.matchScore)
+        .slice(0, 32);
 
       res.json({ subtitles });
     } catch {
@@ -1872,52 +2111,157 @@ async function createServer() {
     }
   });
 
-  // 11. YumaPlayer 100% YouTube Music International Discovery (NO Deezer, NO Portugal)
+  // 11. YumaPlayer Spotify / YouTube Music International Discovery (Top Global, New Releases, Trending + Balanced Genres)
   app.get('/api/music/discover', async (_req: Request, res: Response) => {
-    const cached = getCached<unknown>('music:discover:intl:v2');
+    const cached = getCached<unknown>('music:discover:intl:v5');
     if (cached) {
       res.json(cached);
       return;
     }
 
     try {
-      const [popPlaylistsRes, rockPlaylistsRes, hiphopPlaylistsRes, artistsRes, albumsRes, topSongsRes] =
-        await Promise.allSettled([
-          ytmRequest('search', {
-            query: 'Global Top 100 Pop Hits',
-            params: 'EgeKAQQoADgBagwQAxAEEAkQChAFEBU%3D',
-          }),
-          ytmRequest('search', {
-            query: 'Rock Classics Electronic Dance Chill',
-            params: 'EgeKAQQoADgBagwQAxAEEAkQChAFEBU%3D',
-          }),
-          ytmRequest('search', {
-            query: 'Hip Hop R&B Hits Playlist',
-            params: 'EgeKAQQoADgBagwQAxAEEAkQChAFEBU%3D',
-          }),
-          ytmRequest('search', {
-            query: 'The Weeknd Dua Lipa Coldplay Taylor Swift',
-            params: 'EgWKAQIgAWoMEAMQBBAJEAoQBRAV',
-          }),
-          ytmRequest('search', {
-            query: 'Top International Albums 2025 2026',
-            params: 'EgWKAQIYAWoMEAMQBBAJEAoQBRAV',
-          }),
-          ytmRequest('search', {
-            query: 'Global Top Hits 2025',
-            params: 'EgWKAQIIAWoMEAMQBBAJEAoQBRAV',
-          }),
-        ]);
+      const [
+        popPlaylistsRes,
+        rockPlaylistsRes,
+        hiphopPlaylistsRes,
+        dancePlaylistsRes,
+        chillPlaylistsRes,
+        artistsRes,
+        albumsRes,
+        ytmGlobalChartRes,
+        ytmReleasedRes,
+        appleUsMostPlayedRes,
+        appleGbMostPlayedRes,
+        deezerChartRes,
+      ] = await Promise.allSettled([
+        ytmRequest('search', {
+          query: 'Pop Hits Today Biggest Hits Playlist',
+          params: 'EgeKAQQoADgBagwQAxAEEAkQChAFEBU%3D',
+        }),
+        ytmRequest('search', {
+          query: 'Rock Anthems Classic Rock Hits Playlist',
+          params: 'EgeKAQQoADgBagwQAxAEEAkQChAFEBU%3D',
+        }),
+        ytmRequest('search', {
+          query: 'Hip Hop Rap R&B Global Hits Playlist',
+          params: 'EgeKAQQoADgBagwQAxAEEAkQChAFEBU%3D',
+        }),
+        ytmRequest('search', {
+          query: 'Dance Electronic Workout Club Hits Playlist',
+          params: 'EgeKAQQoADgBagwQAxAEEAkQChAFEBU%3D',
+        }),
+        ytmRequest('search', {
+          query: 'Chill Acoustic Lo-Fi Late Night Vibes Playlist',
+          params: 'EgeKAQQoADgBagwQAxAEEAkQChAFEBU%3D',
+        }),
+        ytmRequest('search', {
+          query: 'The Weeknd Dua Lipa Coldplay Taylor Swift Billie Eilish',
+          params: 'EgWKAQIgAWoMEAMQBBAJEAoQBRAV',
+        }),
+        ytmRequest('search', {
+          query: 'Top International Albums Hits',
+          params: 'EgWKAQIYAWoMEAMQBBAJEAoQBRAV',
+        }),
+        ytmRequest('browse', {
+          browseId: 'VLPL4fGSI1pDJn6puJdseH2Rt9sMvt9E2M4i',
+        }),
+        ytmRequest('browse', {
+          browseId: 'VLRDCLAK5uy_n4JlAuNLjhr4Sz8BQVS9IfeQiiKnx2_bc',
+        }),
+        fetch('https://rss.applemarketingtools.com/api/v2/us/music/most-played/40/songs.json', {
+          signal: AbortSignal.timeout(5500),
+        }).then((r) => (r.ok ? r.json() : null)),
+        fetch('https://rss.applemarketingtools.com/api/v2/gb/music/most-played/30/songs.json', {
+          signal: AbortSignal.timeout(5500),
+        }).then((r) => (r.ok ? r.json() : null)),
+        fetch('https://api.deezer.com/chart/0/tracks?limit=25', {
+          signal: AbortSignal.timeout(5500),
+        }).then((r) => (r.ok ? r.json() : null)),
+      ]);
 
+      const ytmGlobalHeader =
+        ytmGlobalChartRes.status === 'fulfilled' ? extractYtmHeaderMeta(ytmGlobalChartRes.value) : null;
+      const ytmReleasedHeader =
+        ytmReleasedRes.status === 'fulfilled' ? extractYtmHeaderMeta(ytmReleasedRes.value) : null;
+
+      const editorialPlaylists: Array<{
+        id: string;
+        browseId: string;
+        title: string;
+        subtitle: string;
+        artworkUrl: string;
+        tag?: string;
+      }> = [];
+
+      if (ytmGlobalHeader) {
+        editorialPlaylists.push({
+          id: 'VLPL4fGSI1pDJn6puJdseH2Rt9sMvt9E2M4i',
+          browseId: 'VLPL4fGSI1pDJn6puJdseH2Rt9sMvt9E2M4i',
+          title: 'Top 100 Songs Global',
+          subtitle: 'As músicas mais ouvidas no mundo agora',
+          artworkUrl:
+            ytmGlobalHeader.artworkUrl ||
+            (await fetchItunesCover('Top Global Hits', '', 'album', '')),
+          tag: 'Top Global',
+        });
+      }
+
+      if (ytmReleasedHeader) {
+        editorialPlaylists.push({
+          id: 'VLRDCLAK5uy_n4JlAuNLjhr4Sz8BQVS9IfeQiiKnx2_bc',
+          browseId: 'VLRDCLAK5uy_n4JlAuNLjhr4Sz8BQVS9IfeQiiKnx2_bc',
+          title: 'Novos Lançamentos · RELEASED',
+          subtitle: 'Estreias da semana selecionadas no YouTube Music',
+          artworkUrl:
+            ytmReleasedHeader.artworkUrl ||
+            (await fetchItunesCover('New Music Friday', '', 'album', '')),
+          tag: 'New Releases',
+        });
+      }
+
+      editorialPlaylists.push({
+        id: 'VLPL4fGSI1pDJn5kI81J1fYWK5eZRl1zJ5kM',
+        browseId: 'VLPL4fGSI1pDJn5kI81J1fYWK5eZRl1zJ5kM',
+        title: 'Top Global · Músicas do Momento',
+        subtitle: 'Os maiores sucessos e virais internacionais',
+        artworkUrl: await fetchItunesCover('Blinding Lights', 'The Weeknd', 'song', ''),
+        tag: 'Momento',
+      });
+
+      // Balance playlists across ALL 5 genres so Pop, Hip-Hop, Rock, Dance & Chill are always populated
       const playlistsMap = new Map<
         string,
-        { id: string; browseId: string; title: string; subtitle: string; artworkUrl: string }
+        { id: string; browseId: string; title: string; subtitle: string; artworkUrl: string; tag?: string }
       >();
-      for (const r of [popPlaylistsRes, rockPlaylistsRes, hiphopPlaylistsRes]) {
+      for (const pl of editorialPlaylists) {
+        playlistsMap.set(pl.browseId, pl);
+      }
+      const taggedGroups: Array<{ res: PromiseSettledResult<unknown>; tag: string }> = [
+        { res: popPlaylistsRes, tag: 'Pop & Hits' },
+        { res: hiphopPlaylistsRes, tag: 'Hip-Hop & R&B' },
+        { res: rockPlaylistsRes, tag: 'Rock' },
+        { res: dancePlaylistsRes, tag: 'Dance & Energia' },
+        { res: chillPlaylistsRes, tag: 'Chill & Acoustic' },
+      ];
+      const byTag: Record<string, Array<{ id: string; browseId: string; title: string; subtitle: string; artworkUrl: string; tag?: string }>> = {};
+      for (const { res: r, tag } of taggedGroups) {
+        byTag[tag] = [];
         if (r.status === 'fulfilled') {
           for (const pl of extractYtmItems(r.value).playlists) {
-            if (!playlistsMap.has(pl.browseId)) playlistsMap.set(pl.browseId, pl);
+            if (!playlistsMap.has(pl.browseId) && byTag[tag].length < 5) {
+              const tagged = { ...pl, tag };
+              playlistsMap.set(pl.browseId, tagged);
+              byTag[tag].push(tagged);
+            }
           }
+        }
+      }
+      // Interleave genres fairly so editorial & every tag appear cleanly
+      const balancedGenrePlaylists: Array<{ id: string; browseId: string; title: string; subtitle: string; artworkUrl: string; tag?: string }> = [];
+      for (let round = 0; round < 5; round++) {
+        for (const { tag } of taggedGroups) {
+          const item = byTag[tag]?.[round];
+          if (item) balancedGenrePlaylists.push(item);
         }
       }
 
@@ -1925,10 +2269,131 @@ async function createServer() {
         artistsRes.status === 'fulfilled' ? extractYtmItems(artistsRes.value).artists.slice(0, 14) : [];
       const rawAlbums =
         albumsRes.status === 'fulfilled' ? extractYtmItems(albumsRes.value).albums.slice(0, 14) : [];
-      const rawTracks =
-        topSongsRes.status === 'fulfilled' ? extractYtmTracks(topSongsRes.value, 20) : [];
 
-      const [artists, albums, topTracks] = await Promise.all([
+      type DiscoverTrack = {
+        id: string;
+        videoId: string;
+        title: string;
+        artist: string;
+        album: string;
+        artworkUrl: string;
+        durationSec: number;
+        source: 'youtube-music';
+        releaseDate?: string;
+      };
+
+      const parseAppleFeed = (resVal: PromiseSettledResult<any>): DiscoverTrack[] => {
+        const list: DiscoverTrack[] = [];
+        if (resVal.status === 'fulfilled' && resVal.value?.feed?.results) {
+          const results = resVal.value.feed.results as Array<{
+            id?: string;
+            name?: string;
+            artistName?: string;
+            artworkUrl100?: string;
+            releaseDate?: string;
+          }>;
+          for (const item of results) {
+            if (!item.name || !item.artistName) continue;
+            const art = item.artworkUrl100
+              ? item.artworkUrl100.replace(/\/\d+x\d+bb\./, '/600x600bb.')
+              : '';
+            list.push({
+              id: `apple-${item.id || `${item.name}-${item.artistName}`}`,
+              videoId: '',
+              title: item.name,
+              artist: item.artistName,
+              album: '',
+              artworkUrl: art,
+              durationSec: 0,
+              source: 'youtube-music',
+              releaseDate: item.releaseDate || '',
+            });
+          }
+        }
+        return list;
+      };
+
+      const appleUsRaw = parseAppleFeed(appleUsMostPlayedRes);
+      const appleGbRaw = parseAppleFeed(appleGbMostPlayedRes);
+
+      const dzRaw: DiscoverTrack[] = [];
+      if (deezerChartRes.status === 'fulfilled' && deezerChartRes.value?.data) {
+        const rows = deezerChartRes.value.data as Array<{
+          id?: number;
+          title?: string;
+          duration?: number;
+          artist?: { name?: string };
+          album?: { title?: string; cover_big?: string; cover_xl?: string };
+        }>;
+        for (const row of rows) {
+          if (!row.title || !row.artist?.name) continue;
+          dzRaw.push({
+            id: `chart-${row.id || row.title}`,
+            videoId: '',
+            title: row.title,
+            artist: row.artist.name,
+            album: row.album?.title || '',
+            artworkUrl: row.album?.cover_xl || row.album?.cover_big || '',
+            durationSec: row.duration || 0,
+            source: 'youtube-music',
+          });
+        }
+      }
+
+      const ytmGlobalTracks =
+        ytmGlobalChartRes.status === 'fulfilled' ? extractYtmTracks(ytmGlobalChartRes.value, 25) : [];
+      const ytmReleasedTracks =
+        ytmReleasedRes.status === 'fulfilled' ? extractYtmTracks(ytmReleasedRes.value, 25) : [];
+
+      const primaryArtistKey = (artist: string) => {
+        const base = artist.split(/,|&|\bfeat\.?\b|\bft\.?\b|\sx\s/i)[0] || artist;
+        return normalizeStr(base);
+      };
+
+      const diversifyTracks = (list: DiscoverTrack[], maxPerArtist: number, maxTotal: number) => {
+        const seenTrack = new Set<string>();
+        const artistCount = new Map<string, number>();
+        const out: DiscoverTrack[] = [];
+        for (const t of list) {
+          const key = `${normalizeStr(t.title)}::${primaryArtistKey(t.artist)}`;
+          if (seenTrack.has(key)) continue;
+          const aKey = primaryArtistKey(t.artist);
+          const count = artistCount.get(aKey) || 0;
+          if (count >= maxPerArtist) continue;
+          seenTrack.add(key);
+          artistCount.set(aKey, count + 1);
+          out.push(t);
+          if (out.length >= maxTotal) break;
+        }
+        return out;
+      };
+
+      const appleMixedRecent = [...appleGbRaw, ...appleUsRaw].sort((a, b) =>
+        (b.releaseDate || '').localeCompare(a.releaseDate || '')
+      );
+
+      // Interleave YTM RELEASED + Apple newest drops + Deezer Chart with STRICT 1 track per artist!
+      const newReleasePool: DiscoverTrack[] = [];
+      const maxPoolLen = Math.max(ytmReleasedTracks.length, appleMixedRecent.length, dzRaw.length);
+      for (let i = 0; i < maxPoolLen; i++) {
+        if (ytmReleasedTracks[i]) newReleasePool.push(ytmReleasedTracks[i]);
+        if (appleMixedRecent[i]) newReleasePool.push(appleMixedRecent[i]);
+        if (dzRaw[i]) newReleasePool.push(dzRaw[i]);
+      }
+
+      const rawTrending = diversifyTracks([...appleUsRaw, ...appleGbRaw, ...ytmGlobalTracks], 1, 14);
+      const rawTopGlobal = diversifyTracks([...ytmGlobalTracks, ...dzRaw, ...appleUsRaw], 1, 16);
+      const rawNewReleases = diversifyTracks(newReleasePool, 1, 16);
+
+      const enrichTrackCovers = async (list: DiscoverTrack[]) =>
+        Promise.all(
+          list.map(async ({ releaseDate: _rd, ...tr }) => ({
+            ...tr,
+            artworkUrl: await fetchItunesCover(tr.title, tr.artist, 'song', tr.artworkUrl),
+          }))
+        );
+
+      const [artists, albums, trendingTracks, topGlobalTracks, newReleaseTracks] = await Promise.all([
         Promise.all(
           rawArtists.map(async (art) => ({
             ...art,
@@ -1941,21 +2406,32 @@ async function createServer() {
             artworkUrl: await fetchItunesCover(al.title, al.artist, 'album', al.artworkUrl),
           }))
         ),
-        Promise.all(
-          rawTracks.map(async (tr) => ({
-            ...tr,
-            artworkUrl: await fetchItunesCover(tr.title, tr.artist, 'song', tr.artworkUrl),
-          }))
-        ),
+        enrichTrackCovers(rawTrending),
+        enrichTrackCovers(rawTopGlobal),
+        enrichTrackCovers(rawNewReleases),
       ]);
 
+      const allPlaylists = [...editorialPlaylists, ...balancedGenrePlaylists];
+      const fullEditorial = [
+        ...editorialPlaylists,
+        balancedGenrePlaylists.find((p) => p.tag === 'Pop & Hits'),
+        balancedGenrePlaylists.find((p) => p.tag === 'Hip-Hop & R&B'),
+        balancedGenrePlaylists.find((p) => p.tag === 'Rock'),
+        balancedGenrePlaylists.find((p) => p.tag === 'Dance & Energia'),
+        balancedGenrePlaylists.find((p) => p.tag === 'Chill & Acoustic'),
+      ].filter(Boolean) as typeof allPlaylists;
+
       const payload = {
-        playlists: Array.from(playlistsMap.values()).slice(0, 18),
+        editorialPlaylists: fullEditorial.slice(0, 10),
+        playlists: allPlaylists.slice(0, 30),
         artists,
         albums,
-        topTracks,
+        trendingTracks,
+        topGlobalTracks,
+        newReleaseTracks,
+        topTracks: trendingTracks.length > 0 ? trendingTracks : topGlobalTracks,
       };
-      setCached('music:discover:intl:v2', payload, 25 * 60 * 1000);
+      setCached('music:discover:intl:v5', payload, 25 * 60 * 1000);
       res.json(payload);
     } catch (err) {
       res.status(502).json({ error: (err as Error).message });
@@ -2019,18 +2495,18 @@ async function createServer() {
     }
   });
 
-  // 13. YouTube Music Browse (Playlists, Albums, Artists + iTunes/Deezer Covers on EVERY Track!)
+  // 13. YouTube Music Browse (Playlists, Albums, Artists + Fast iTunes/Deezer Covers)
   app.get('/api/music/browse/:browseId', async (req: Request, res: Response) => {
-    const browseId = String(req.params.browseId || '').trim();
+    const rawId = String(req.params.browseId || '').trim();
     const queryArtist = sanitizeMusicArtist(String(req.query.artist || ''));
     const queryAlbumTitle = String(req.query.title || '').trim();
     const queryFallbackCover = String(req.query.fallbackCover || '').trim();
 
-    if (!browseId) {
+    if (!rawId) {
       res.status(400).json({ error: 'browseId em falta' });
       return;
     }
-    const cacheKey = `ytm:browse:v4:${browseId}`;
+    const cacheKey = `ytm:browse:v5:${rawId}`;
     const cached = getCached<unknown>(cacheKey);
     if (cached) {
       res.json(cached);
@@ -2038,14 +2514,30 @@ async function createServer() {
     }
 
     try {
-      const data = await ytmRequest<Record<string, unknown>>('browse', { browseId });
-      const rawTracks = extractYtmTracks(data, 60);
-      const items = extractYtmItems(data);
+      let data = await ytmRequest<Record<string, unknown>>('browse', { browseId: rawId });
+      let rawTracks = extractYtmTracks(data, 60);
+      let items = extractYtmItems(data);
+
+      // Fallback if playlist ID arrived without VL prefix
+      if (rawTracks.length === 0 && !rawId.startsWith('VL') && (rawId.startsWith('PL') || rawId.startsWith('RD') || rawId.startsWith('OLAK'))) {
+        try {
+          const vlData = await ytmRequest<Record<string, unknown>>('browse', { browseId: `VL${rawId}` });
+          const vlTracks = extractYtmTracks(vlData, 60);
+          if (vlTracks.length > 0) {
+            data = vlData;
+            rawTracks = vlTracks;
+            items = extractYtmItems(vlData);
+          }
+        } catch {
+          // ignore
+        }
+      }
+
       const headerMeta = extractYtmHeaderMeta(data);
 
       const resolvedArtist = sanitizeMusicArtist(headerMeta.artist) || queryArtist;
       const resolvedAlbumTitle = headerMeta.title || queryAlbumTitle;
-      const isAlbumPage = browseId.startsWith('MPREb');
+      const isAlbumPage = rawId.startsWith('MPREb');
       const albumFallbackCover = await (isAlbumPage && resolvedAlbumTitle
         ? fetchItunesCover(
             resolvedAlbumTitle,
@@ -2055,47 +2547,44 @@ async function createServer() {
           )
         : Promise.resolve(headerMeta.artworkUrl || queryFallbackCover));
 
-      // Enrich tracks in parallel batches so every single song gets a real cover (iTunes -> Deezer -> Album cover)
-      const enrichedTracks = [];
-      for (let i = 0; i < rawTracks.length; i += 10) {
-        const chunk = rawTracks.slice(i, i + 10);
-        const doneChunk = await Promise.all(
-          chunk.map(async (tr) => {
-            const trackArtist = sanitizeMusicArtist(tr.artist) || resolvedArtist;
-            const lookupCover = await fetchItunesCover(
-              tr.title,
-              trackArtist,
-              'song',
-              tr.artworkUrl || albumFallbackCover
-            );
-            return {
-              ...tr,
-              artist: trackArtist || tr.artist,
-              album: tr.album || (isAlbumPage ? resolvedAlbumTitle : ''),
-              artworkUrl: lookupCover || albumFallbackCover || tr.artworkUrl,
-            };
-          })
-        );
-        enrichedTracks.push(...doneChunk);
-      }
+      // Enrich top 25 tracks in parallel for instant playlist load; keep high-res YTM artwork for the rest
+      const headTracks = await Promise.all(
+        rawTracks.slice(0, 25).map(async (tr) => {
+          const trackArtist = sanitizeMusicArtist(tr.artist) || resolvedArtist;
+          const lookupCover = await fetchItunesCover(
+            tr.title,
+            trackArtist,
+            'song',
+            tr.artworkUrl || albumFallbackCover
+          );
+          return {
+            ...tr,
+            artist: trackArtist || tr.artist,
+            album: tr.album || (isAlbumPage ? resolvedAlbumTitle : ''),
+            artworkUrl: lookupCover || albumFallbackCover || tr.artworkUrl,
+          };
+        })
+      );
+      const tailTracks = rawTracks.slice(25).map((tr) => ({
+        ...tr,
+        artist: sanitizeMusicArtist(tr.artist) || resolvedArtist || tr.artist,
+        album: tr.album || (isAlbumPage ? resolvedAlbumTitle : ''),
+        artworkUrl: tr.artworkUrl || albumFallbackCover,
+      }));
+      const enrichedTracks = [...headTracks, ...tailTracks];
 
-      const enrichedAlbums = [];
-      for (let i = 0; i < items.albums.length; i += 10) {
-        const chunk = items.albums.slice(i, i + 10);
-        const doneChunk = await Promise.all(
-          chunk.map(async (al) => {
-            const alArtist = sanitizeMusicArtist(al.artist) || resolvedArtist;
-            return {
-              ...al,
-              artist: alArtist || al.artist,
-              artworkUrl:
-                (await fetchItunesCover(al.title, alArtist, 'album', al.artworkUrl)) ||
-                albumFallbackCover,
-            };
-          })
-        );
-        enrichedAlbums.push(...doneChunk);
-      }
+      const enrichedAlbums = await Promise.all(
+        items.albums.slice(0, 16).map(async (al) => {
+          const alArtist = sanitizeMusicArtist(al.artist) || resolvedArtist;
+          return {
+            ...al,
+            artist: alArtist || al.artist,
+            artworkUrl:
+              (await fetchItunesCover(al.title, alArtist, 'album', al.artworkUrl)) ||
+              albumFallbackCover,
+          };
+        })
+      );
 
       const payload = {
         tracks: enrichedTracks,
@@ -2414,6 +2903,23 @@ async function createServer() {
       downloadedMb: Number((downloadedBytes / (1024 * 1024)).toFixed(1)),
       fileName: rec.engine.files?.[0]?.name || '',
     });
+  });
+
+  app.get('/manifest.webmanifest', (_req: Request, res: Response) => {
+    const prodPath = path.resolve(process.cwd(), 'dist', 'manifest.webmanifest');
+    const pubPath = path.resolve(process.cwd(), 'public', 'manifest.webmanifest');
+    const filePath = fs.existsSync(pubPath) ? pubPath : prodPath;
+    if (!fs.existsSync(filePath)) {
+      res.status(404).json({ error: 'manifest not found' });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.sendFile(filePath);
+  });
+
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.json({ status: 'ok', app: 'KM Play', timestamp: Date.now() });
   });
 
   if (process.env.NODE_ENV !== 'production') {

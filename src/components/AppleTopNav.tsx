@@ -9,10 +9,8 @@ import {
   Puzzle,
   Search,
   Bookmark,
-  Gamepad2,
-  Hand,
 } from 'lucide-react';
-import type { AppTab, InputMode } from '../types/media';
+import type { AppTab } from '../types/media';
 
 interface AppleTopNavProps {
   activeTab: AppTab;
@@ -21,8 +19,6 @@ interface AppleTopNavProps {
   showMyListOnly: boolean;
   onToggleMyList: () => void;
   myListCount: number;
-  inputMode: InputMode;
-  onToggleInputMode: () => void;
 }
 
 const NAV_ITEMS: Array<{
@@ -46,8 +42,6 @@ export const AppleTopNav: React.FC<AppleTopNavProps> = ({
   showMyListOnly,
   onToggleMyList,
   myListCount,
-  inputMode,
-  onToggleInputMode,
 }) => {
   return (
     <header
@@ -97,7 +91,7 @@ export const AppleTopNav: React.FC<AppleTopNavProps> = ({
           })}
         </nav>
 
-        {/* Right Controls: Search, My List, Remote / Touch Mode */}
+        {/* Right Controls: Search & My List */}
         <div data-tv-row="true" className="order-2 lg:order-3 flex items-center gap-2">
           <button
             type="button"
@@ -124,25 +118,6 @@ export const AppleTopNav: React.FC<AppleTopNavProps> = ({
             <span className="hidden sm:inline">Favoritos</span>
             {myListCount > 0 && (
               <span className="font-mono-nums text-xs opacity-75">{myListCount}</span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleInputMode}
-            title="Alternar Comando TV / Tablet Tátil"
-            className="tv-focusable touch-pressable min-h-[44px] px-3.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.1] text-white text-xs font-semibold flex items-center gap-2"
-          >
-            {inputMode === 'tv' ? (
-              <>
-                <Gamepad2 className="w-4 h-4 text-[#FF3B30]" />
-                <span className="hidden xl:inline">Comando TV</span>
-              </>
-            ) : (
-              <>
-                <Hand className="w-4 h-4 text-[#FF3B30]" />
-                <span className="hidden xl:inline">Tátil</span>
-              </>
             )}
           </button>
         </div>
